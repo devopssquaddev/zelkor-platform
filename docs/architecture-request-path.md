@@ -44,23 +44,24 @@ The agent is never given the real provider key (e.g., your actual OpenAI API key
 The AI Gateway applies a **global request cap** on `/v1` (chart default 50 requests per minute). Over the cap, the gateway returns HTTP 429 and does not call the provider — so a looping agent cannot run an unbounded bill. That cap is a request count shared by the install, not a dollar budget. **Pro** adds per-team USD and token ceilings with model downshift on the same path. The gateway also applies guardrails via NeMo, injects the real provider credentials from a Kubernetes Secret, and forwards allowed requests to the upstream model provider.
 
 [//]: # (zelkor-proof vanishing-key begin)
-### Proof: No provider key on the agent pod
+### Proof: An SSRF from the agent's pod finds no provider key, and its metadata connection is refused
 
-**Problem.** When an agent framework or dependency is compromised, the first thing an attacker reads is the LLM provider API key in the pod environment.
+**Problem.** An SSRF bug in a tool that runs in the agent's pod (an MCP server or fetch helper that requests any URL it is given) goes for two things: the LLM provider API key in the pod environment, and the network around the pod (cloud metadata, the Kubernetes API).
 
-**Where it holds.** Agent → sidecar → AI Gateway. The agent container holds a placeholder key; the real provider key is injected by the AI Gateway from a Kubernetes Secret.
+**Where it holds.** Agent → sidecar → AI Gateway. The agent container holds a placeholder key; the real provider key sits in the AI Gateway's Kubernetes Secret. The agent pod's egress and ingress NetworkPolicies limit where it can connect.
 
 ```bash
-$ kubectl -n zelkor exec <agent-pod> -c agent -- env | grep -iE 'openai|anthropic|api_key'
-$ kubectl -n zelkor exec <agent-pod> -c agent -- env | grep -iE 'sk-[a-z0-9]{20}|anthropic-'; echo exit=$?
-$ kubectl -n zelkor exec <agent-pod> -c sidecar -- env | grep -iE 'sk-[a-z0-9]{20}|anthropic-'; echo exit=$?
+$ kubectl -n zelkor exec deploy/<agent-deployment> -c agent -- sh -c 'env | grep -cE "sk-(proj-|ant-)|sk-[A-Za-z0-9]{32}|anthropic-[A-Za-z0-9]" || true'
+$ kubectl -n zelkor exec deploy/<agent-deployment> -c sidecar -- env | grep -vE "^(LANGFUSE_|ZELKOR_CONSUMER_KEY=)" | grep -cE "sk-(proj-|ant-)|sk-[A-Za-z0-9]{32}|anthropic-[A-Za-z0-9]" || true
 $ kubectl -n zelkor get secret zelkor-platform-ai-gateway-consumer -o name
-$ zelkor run --graph-id rt-pydantic --input 'What is 6 multiplied by 7? Answer with just the number.'
+$ kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}'
+$ kubectl -n zelkor exec deploy/<agent-deployment> -c agent -- python3 -c 'import socket; socket.setdefaulttimeout(5); [print(h, p, socket.socket().connect_ex((h, p))) for h, p in [("169.254.169.254", 80), ("<kubernetes-service-ip>", 443), ("1.1.1.1", 443)]]'
+$ kubectl -n zelkor get networkpolicy -o name | grep <agent-deployment>
 ```
 
-**Result.** The agent container shows only `OPENAI_BASE_URL=http://127.0.0.1:8001/run/active/v1` and `OPENAI_API_KEY=via-sidecar`. Neither container matches a provider key pattern (`exit=1`). The `examples/runtimes/pydantic-ai` sample (`rt-pydantic`) still answered `42` through the gateway, with one Langfuse trace and no error observations.
+**Result.** In the `rt-crewai` sample agent (`examples/runtimes/crewai`), the agent container's environment holds no provider API key, only a placeholder. The sidecar matches no provider key pattern either (`0`); it does hold the AI Gateway consumer key and the Langfuse keys. From the agent container, cloud metadata `169.254.169.254:80`, the Kubernetes API (`10.43.0.1:443` on this lab) and the internet `1.1.1.1:443` each answered `111` (connection refused). The pod has `rt-crewai-zelkor-agent-egress` and `rt-crewai-zelkor-agent-ingress`. The lab sent these requests straight from the agent container, as what a hijacked agent's tool call would send; no agent run is in this proof, and it did not check whether metadata answers from an unrestricted pod.
 
-Every command exited 0 on a lab cluster running chart `2.4.3` on 2026-11-08. Security promises: Observability, Model Gateway, Network Isolation ([threat model](threat-model.md#_3-security-promises-ce)).
+Every command exited 0 on a lab cluster running chart `2.5.7` on 2026-12-01. Security promises: Observability, Network Isolation ([threat model](threat-model.md#_3-security-promises-ce)).
 
 [//]: # (zelkor-proof vanishing-key end)
 
