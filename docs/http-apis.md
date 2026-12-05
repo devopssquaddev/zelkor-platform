@@ -86,6 +86,7 @@ helm upgrade zelkor-platform charts/zelkor-platform -n zelkor --reuse-values -f 
 | `credential.header` | Header to set. Default `Authorization`. Whatever the caller sent in that header is replaced. |
 | `tls.caConfigMap` | ConfigMap in the platform namespace whose key `ca.crt` is the CA that signed the server certificate. Replaces the system CA bundle. HTTPS only. |
 | `tls.serverName` | DNS name the server certificate is checked against. Default: the URL host. Required when the URL host is an IP. |
+| `idleTimeout` | A relayed stream (`kubectl logs -f`, `watch`, SSE) is cut only after this long without data. Default `1h`. There is no limit on total response time. |
 | `rules` | Checked top to bottom; the first match decides. No match means `403`. At least one `Allow` is required. |
 | `rules[].methods` | Upper-case HTTP methods. Empty means any method. |
 | `rules[].path` | A string is a path prefix. Or `{type: Exact \| PathPrefix \| RegularExpression, value}`. Matched on the path the agent sent, without the query string. |

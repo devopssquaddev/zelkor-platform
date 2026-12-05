@@ -236,3 +236,30 @@ def test_plain_http_ip_upstream_keeps_no_host_rewrite(tmp_path):
     route = _one(docs, "HTTPRoute", "zelkor-platform-api-metrics")
     assert not [f for rule in route["spec"]["rules"] for f in rule.get("filters") or []
                 if f.get("type") == "URLRewrite" and "hostname" in f.get("urlRewrite", {})]
+
+
+# --- G6: long-lived streams through the relay --------------------------------------------------
+
+def test_relay_has_no_whole_response_cap_only_an_idle_limit(tmp_path):
+    # Live on a lab: a 90 s Kubernetes watch through the relay ended at exactly 15.0 s (Envoy's
+    # default route timeout) with no error. kubectl logs -f / watch / SSE need an unbounded stream.
+    docs = _api_docs(tmp_path, [GITHUB])
+    route = _one(docs, "HTTPRoute", "zelkor-platform-api-github")
+    assert [r["timeouts"] for r in route["spec"]["rules"]] == [{"request": "0s"}]
+    btp = _one(docs, "BackendTrafficPolicy", "zelkor-platform-api-github-stream")
+    assert btp["spec"]["targetRefs"] == [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute",
+                                          "name": "zelkor-platform-api-github"}]
+    assert btp["spec"]["timeout"]["http"] == {"requestTimeout": "0s", "maxStreamDuration": "0s",
+                                              "streamIdleTimeout": "1h"}
+
+
+def test_idle_timeout_is_per_api(tmp_path):
+    btp = _one(_api_docs(tmp_path, [dict(GITHUB, idleTimeout="10m")]), "BackendTrafficPolicy",
+               "zelkor-platform-api-github-stream")
+    assert btp["spec"]["timeout"]["http"]["streamIdleTimeout"] == "10m"
+
+
+@pytest.mark.parametrize("value", ["0s", "forever", "10", "1d"])
+def test_invalid_idle_timeout_fails(tmp_path, value):
+    r = _render(tmp_path, [dict(GITHUB, idleTimeout=value)])
+    assert r.returncode != 0 and "idleTimeout" in r.stderr, r.stderr

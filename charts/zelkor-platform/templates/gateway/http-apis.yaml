@@ -160,6 +160,28 @@ spec:
           kind: Backend
           name: {{ $n }}
           port: {{ $api.port | int }}
+      {{- /* G6: Envoy's default 15 s route timeout cut long streams (watch, logs -f, SSE) mid-way. */}}
+      timeouts:
+        request: 0s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: {{ $n }}-stream
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "zelkor-platform.labels" (dict "root" $ "intent" "workspace.tools") | nindent 4 }}
+    app.kubernetes.io/component: http-api
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: {{ $n }}
+  timeout:
+    http:
+      requestTimeout: 0s
+      maxStreamDuration: 0s
+      streamIdleTimeout: {{ $api.idleTimeout | quote }}
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy

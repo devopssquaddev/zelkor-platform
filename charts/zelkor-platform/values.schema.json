@@ -1792,6 +1792,11 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "idleTimeout": {
+                    "type": "string",
+                    "description": "Cut a relayed stream only after this long without bytes (default 1h). No whole-response cap.",
+                    "pattern": "^[1-9][0-9]{0,4}(s|m|h)$"
                   }
                 }
               }
