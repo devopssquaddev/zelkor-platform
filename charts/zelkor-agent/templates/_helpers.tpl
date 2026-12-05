@@ -260,6 +260,17 @@ OTEL env. Explicit platform.langfuse* wins over envFrom of {release}-langfuse-ot
 {{- if eq ((.Values.image).repository | default "") "ghcr.io/devopssquaddev/zelkor-aegra" -}}
 {{- fail "runtime: app needs image.repository (your app image, not zelkor-aegra)" -}}
 {{- end -}}
+{{- if ((.Values.app).identity).sidecar -}}
+{{- if has $port (list 8001 8002) -}}
+{{- fail "app.port 8001 and 8002 are the identity sidecar's ports: pick another app.port" -}}
+{{- end -}}
+{{- if not (include "zelkor-agent.platformReleaseName" .) -}}
+{{- fail "app.identity.sidecar needs platform.releaseName (the per-app key lives in {release}-ai-gateway-consumer)" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$" (include "zelkor-agent.appConsumer" .)) -}}
+{{- fail (printf "app.identity.consumer %q must be a lower-case DNS label of at most 40 characters (the platform's workspace.models.appConsumers entry)" (include "zelkor-agent.appConsumer" .)) -}}
+{{- end -}}
+{{- end -}}
 {{- if not (include "zelkor-agent.openaiBaseUrl" .) -}}
 {{- fail "runtime: app needs platform.releaseName (or platform.openaiBaseUrl) for its AI Gateway URL" -}}
 {{- end -}}
@@ -275,6 +286,11 @@ OTEL env. Explicit platform.langfuse* wins over envFrom of {release}-langfuse-ot
 {{- fail "the platform runs profile=perimeter (no database): set sidecar.stateless=true with runtime a2a or opencode (zelkor deploy does this)" -}}
 {{- end -}}
 {{- end -}}
+{{- end }}
+
+{{/* H2: the platform appConsumers entry this app's key belongs to (default: the release name). */}}
+{{- define "zelkor-agent.appConsumer" -}}
+{{- (((.Values.app).identity).consumer | default .Release.Name) | toString | trim -}}
 {{- end }}
 
 {{/* H1: probes for runtime: app on app.port. app.healthPath set → HTTP GET; empty → TCP connect. */}}

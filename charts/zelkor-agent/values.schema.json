@@ -127,6 +127,26 @@
               "description": "Opt-in public hostname on the platform Gateway; empty = ClusterIP only."
             }
           }
+        },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "H2 workload identity sidecar for runtime: app.",
+          "properties": {
+            "sidecar": {
+              "type": "boolean"
+            },
+            "consumer": {
+              "type": "string"
+            },
+            "tenant": {
+              "type": "string"
+            },
+            "maxTokens": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },

@@ -2281,3 +2281,64 @@ def test_app_deploy_exports_traces_through_the_otlp_relay(tmp_path, monkeypatch)
     except RuntimeError:
         pass
     assert captured["overlay"]["platform"]["otlp"] is True
+
+
+# --- H2 app identity ---------------------------------------------------------------------------
+
+def _platform_upgrades(captured: dict) -> list:
+    return [c for c in captured["commands"] if "helm" in c and "upgrade" in c and "zelkor-platform" in c
+            and "-f" not in c]
+
+
+def test_app_identity_registers_the_consumer_and_enables_the_sidecar(tmp_path, monkeypatch):
+    ov, captured = _app_overlay(tmp_path, monkeypatch, app_identity=True)
+    assert ov["app"]["identity"] == {"sidecar": True, "consumer": "holmes"}
+    (up,) = _platform_upgrades(captured)
+    assert "--reuse-values" in up
+    assert up[up.index("--set-json") + 1] == 'workspace.models.appConsumers=["holmes"]'
+
+
+def test_app_identity_keeps_existing_consumers_and_skips_upgrade_when_present(tmp_path, monkeypatch):
+    present = "  models:\n    appConsumers:\n    - holmes\n"
+    monkeypatch.setattr("zelkor.main.ROLLOUT_WAIT_SEC", 0.0, raising=False)
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    captured: dict = {}
+    try:
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform", runtime="app", app_port=5050,
+                     graph_id_flag="holmes", app_identity=True,
+                     runner=_no_aegra_runner(captured, top_extra="workspace:\n" + present))
+    except RuntimeError:
+        pass
+    assert not _platform_upgrades(captured)
+
+
+def test_app_identity_flag_needs_runtime_app(tmp_path):
+    (tmp_path / "agent.json").write_text('{"name": "desk"}', encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("hi\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="--app-identity"):
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, skip_build=True, app_identity=True, runner=_no_cluster,
+                     agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform")
+
+
+def test_deploy_f_app_identity_registers_the_consumer(tmp_path, monkeypatch):
+    monkeypatch.setattr("zelkor.main.ROLLOUT_WAIT_SEC", 0.0, raising=False)
+    values = tmp_path / "values.yaml"
+    values.write_text("graphId: holmes\nruntime: app\napp:\n  port: 5050\n  identity:\n    sidecar: true\n"
+                      "image:\n  repository: ghcr.io/acme/holmes\n  digest: sha256:" + "a" * 64 + "\n",
+                      encoding="utf-8")
+    captured: dict = {}
+    try:
+        deploy_from_values(values_path=values,
+                           env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                           agent_chart=ROOT / "charts" / "zelkor-agent",
+                           platform_chart=ROOT / "charts" / "zelkor-platform",
+                           runner=_no_aegra_runner(captured))
+    except RuntimeError:
+        pass
+    (up,) = _platform_upgrades(captured)
+    assert up[up.index("--set-json") + 1] == 'workspace.models.appConsumers=["holmes"]'
+    assert captured["overlay"]["app"]["identity"]["consumer"] == "holmes"

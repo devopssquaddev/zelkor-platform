@@ -85,6 +85,31 @@ app:
     hostname: my-app.example.com
 ```
 
+## 4. Give the app its own key (optional)
+
+By default every app shares the platform's agent gateway key. With an identity sidecar, the app gets its own key, and the app container never sees it:
+
+```bash
+zelkor deploy --runtime app --port 8080 --graph-id my-app --app-identity
+```
+
+```yaml
+app:
+  identity:
+    sidecar: true
+    maxTokens: 4000      # optional per-call cap
+```
+
+The CLI adds `my-app` to the platform's `workspace.models.appConsumers` (one `helm upgrade --reuse-values` of the platform) and adds a `zelkor-sidecar` container to the pod. The app's variables change to loopback addresses with no credential:
+
+| Variable | Value |
+| :--- | :--- |
+| `OPENAI_BASE_URL` | `http://127.0.0.1:8001/v1` |
+| `OPENAI_API_KEY` | `via-sidecar` (a placeholder; the sidecar sends the real key) |
+| `ZELKOR_API_<NAME>_URL` | `http://127.0.0.1:8001/api/<name>` |
+
+The gateway now names the app in `x-zelkor-caller` (`app-my-app`), so spend and API calls are attributed to it. Each call gets its own trace span. Ports 8001 and 8002 belong to the sidecar, so the app must not use them.
+
 ## Check it
 
 | From the app pod | Result |
@@ -95,7 +120,7 @@ app:
 
 ## Limits
 
-- All apps share the platform's agent gateway key, so spend is not split per app and there is no per-app budget.
-- No `max_tokens` cap, no run trace (gateway `/v1` spans only) and no MCP tools.
-- `--tools`, `--all-tools`, `--max-tokens`, `--timeout` and `--egress-only` are refused for `--runtime app`.
+- Without `--app-identity`, apps share the platform's agent gateway key and spend is not split per app. Per-app budgets are a Pro feature.
+- No run trace (one span per call) and no MCP tools. Without the identity sidecar there is no `max_tokens` cap.
+- `--tools`, `--all-tools`, `--max-tokens`, `--timeout` and `--egress-only` are refused for `--runtime app` (set `app.identity.maxTokens` instead of `--max-tokens`).
 - Own datastores (an app's own Postgres or Redis) are not reachable yet.

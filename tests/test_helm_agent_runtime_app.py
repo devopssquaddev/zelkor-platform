@@ -141,3 +141,67 @@ def test_invalid_app_shapes_fail_at_render(extra, message):
     r = _render(*extra)
     assert r.returncode != 0
     assert message in r.stderr, r.stderr
+
+
+# --- H2: app.identity.sidecar ------------------------------------------------------------------
+
+IDENTITY = ["--set", "app.identity.sidecar=true"]
+
+
+def _containers(*extra):
+    spec = _kind(_docs(*IDENTITY, *extra), "Deployment")["spec"]["template"]["spec"]
+    return spec, {c["name"]: c for c in spec["containers"]}
+
+
+def test_identity_adds_the_app_mode_sidecar_holding_the_per_app_key():
+    spec, cs = _containers()
+    assert list(cs) == ["sidecar", "app"]
+    assert "initContainers" not in spec
+    s_env = _env(cs["sidecar"])
+    assert s_env["ZELKOR_SIDECAR_MODE"] == "app"
+    assert s_env["ZELKOR_SIDECAR_PORT"] == "8002"
+    assert s_env["ZELKOR_APP_ID"] == "demo"  # consumer defaults to the release name
+    assert s_env["ZELKOR_LLM_UPSTREAM"] == "http://zelkor-platform-ai-gateway:80/v1"
+    assert s_env["ZELKOR_CONSUMER_KEY"] == {"secretKeyRef": {"name": "zelkor-platform-ai-gateway-consumer",
+                                                             "key": "app-demo"}}
+    assert "DATABASE_URL" not in s_env and "ZELKOR_MCP_UPSTREAM" not in s_env
+    assert cs["sidecar"]["readinessProbe"]["httpGet"] == {"path": "/ready", "port": 8002}
+    assert not [p for p in cs["sidecar"].get("ports") or [] if p["containerPort"] == int(5050)]
+
+
+def test_identity_app_holds_no_key_and_points_at_loopback():
+    _, cs = _containers("--set", "platform.httpApis={kube-prod}")
+    a_env = _env(cs["app"])
+    assert a_env["OPENAI_BASE_URL"] == "http://127.0.0.1:8001/v1"
+    assert a_env["OPENAI_API_KEY"] == "via-sidecar"
+    assert a_env["ZELKOR_API_KUBE_PROD_URL"] == "http://127.0.0.1:8001/api/kube-prod"
+    assert not any(isinstance(v, dict) for v in a_env.values())  # no secretKeyRef in the app
+    assert "OTEL_EXPORTER_OTLP_HEADERS" not in a_env
+
+
+def test_identity_relays_and_clamp_reach_the_sidecar():
+    _, cs = _containers("--set", "platform.httpApis={kube-prod}", "--set", "app.identity.maxTokens=2000",
+                        "--set", "app.identity.consumer=holmes", "--set", "app.identity.tenant=ops")
+    s_env = _env(cs["sidecar"])
+    assert s_env["ZELKOR_API_UPSTREAMS"] == "kube-prod=http://zelkor-platform-api-kube-prod"
+    assert s_env["ZELKOR_MAX_TOKENS"] == "2000"
+    assert s_env["ZELKOR_APP_ID"] == "holmes" and s_env["ZELKOR_APP_TENANT"] == "ops"
+    assert s_env["ZELKOR_CONSUMER_KEY"]["secretKeyRef"]["key"] == "app-holmes"
+
+
+def test_identity_sidecar_exports_through_the_otlp_relay_with_its_own_key():
+    _, cs = _containers("--set", "platform.otlp=true")
+    s_env = _env(cs["sidecar"])
+    assert s_env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://zelkor-platform-otlp"
+    assert s_env["OTEL_EXPORTER_OTLP_HEADERS"] == "authorization=Bearer $(ZELKOR_CONSUMER_KEY)"
+
+
+@pytest.mark.parametrize("port", ["8001", "8002"])
+def test_identity_app_port_must_not_clash_with_the_sidecar(port):
+    r = _render(*APP, *IDENTITY, "--set", f"app.port={port}")
+    assert r.returncode != 0 and "app.port" in r.stderr, r.stderr
+
+
+def test_identity_off_keeps_the_h1_shape():
+    spec = _kind(_docs("--set", "app.identity.sidecar=false"), "Deployment")["spec"]["template"]["spec"]
+    assert [c["name"] for c in spec["containers"]] == ["app"]

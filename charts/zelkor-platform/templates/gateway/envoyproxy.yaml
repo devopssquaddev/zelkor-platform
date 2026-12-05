@@ -42,6 +42,8 @@ spec:
               event: llm_access
               start_time: "%START_TIME%"
               tenant_id: "%REQ(X-TENANT-ID)%"
+              {{- /* H2: client id the gateway set from the key (agents, app-<name>); never the key. */}}
+              caller: "%REQ(X-ZELKOR-CALLER)%"
               gen_ai.request.model: "%REQ(X-AI-EG-MODEL)%"
               llm_input_token: "%DYNAMIC_METADATA(io.envoy.ai_gateway:llm_input_token)%"
               llm_output_token: "%DYNAMIC_METADATA(io.envoy.ai_gateway:llm_output_token)%"

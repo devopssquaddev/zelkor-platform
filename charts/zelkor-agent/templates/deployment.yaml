@@ -216,9 +216,78 @@ spec:
         {{ $authVol | nindent 8 }}
       {{- end }}
       {{- else if $isApp }}
-      {{- /* H1 runtime: app. One container, no sidecar, no datastores, no MCP: the app reaches only the
-           AI Gateway (consumer key), the HTTP-API relays and the OTLP relay. */}}
+      {{- /* H1 runtime: app. No datastores, no MCP: the app reaches only the AI Gateway, the HTTP-API
+           relays and the OTLP relay. H2 (app.identity.sidecar): a zelkor-sidecar in app mode holds the
+           per-app key; the app talks to 127.0.0.1:8001 and holds no key. */}}
+      {{- $identity := ((.Values.app).identity).sidecar | default false }}
+      {{- $sc := .Values.sidecar | default dict }}
+      {{- $rel := include "zelkor-agent.platformReleaseName" . }}
       containers:
+        {{- if $identity }}
+        - name: sidecar
+          image: {{ include "zelkor-agent.image" $sc.image | quote }}
+          imagePullPolicy: {{ $sc.image.pullPolicy | default .Values.global.imagePullPolicy | default "IfNotPresent" }}
+          {{- if and $otelSecret (not .Values.platform.langfuseBaseUrl) }}
+          envFrom:
+            - secretRef:
+                name: {{ $otelSecret | quote }}
+                optional: true
+          {{- end }}
+          env:
+            {{- include "zelkor-agent.logEnv" . | nindent 12 }}
+            - name: ZELKOR_SIDECAR_MODE
+              value: "app"
+            - name: ZELKOR_SIDECAR_PORT
+              value: "8002"
+            - name: ZELKOR_APP_ID
+              value: {{ include "zelkor-agent.appConsumer" . | quote }}
+            {{- with ((.Values.app).identity).tenant }}
+            - name: ZELKOR_APP_TENANT
+              value: {{ . | quote }}
+            {{- end }}
+            - name: ZELKOR_LLM_UPSTREAM
+              value: {{ include "zelkor-agent.openaiBaseUrl" . | quote }}
+            - name: ZELKOR_CONSUMER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-ai-gateway-consumer" $rel | quote }}
+                  key: {{ printf "app-%s" (include "zelkor-agent.appConsumer" .) | quote }}
+            - name: ZELKOR_MAX_TOKENS
+              value: {{ (((.Values.app).identity).maxTokens | default 0) | quote }}
+            {{- if .Values.platform.httpApis }}
+            {{- $ups := list }}
+            {{- range .Values.platform.httpApis }}
+            {{- $ups = append $ups (printf "%s=http://%s" . (include "zelkor-agent.clusterHost" (dict "root" $ "name" (printf "%s-api-%s" $rel .)))) }}
+            {{- end }}
+            - name: ZELKOR_API_UPSTREAMS
+              value: {{ join "," $ups | quote }}
+            {{- end }}
+            {{- include "zelkor-agent.langfuseEnv" . | nindent 12 }}
+            {{- if .Values.platform.otlp }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ printf "http://%s" (include "zelkor-agent.clusterHost" (dict "root" . "name" (printf "%s-otlp" $rel))) | quote }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              value: "authorization=Bearer $(ZELKOR_CONSUMER_KEY)"
+            {{- end }}
+          volumeMounts:
+            - name: sidecar-tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /live, port: 8002}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /ready, port: 8002}
+            periodSeconds: 5
+          {{- include "zelkor-agent.restrictedSecurityContext" . | nindent 10 }}
+          {{- with $sc.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
         - name: app
           image: {{ include "zelkor-agent.image" .Values.image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy | default .Values.global.imagePullPolicy | default "IfNotPresent" }}
@@ -228,13 +297,26 @@ spec:
           env:
             - name: HOME
               value: "/tmp"
+            {{- if $identity }}
+            # Loopback only: the sidecar adds the per-app key and stamps the app's identity.
+            - name: OPENAI_BASE_URL
+              value: "http://127.0.0.1:8001/v1"
+            - name: OPENAI_API_KEY
+              value: "via-sidecar"
+            {{- range .Values.platform.httpApis }}
+            - name: {{ printf "ZELKOR_API_%s_URL" (. | upper | replace "-" "_") | quote }}
+              value: {{ printf "http://127.0.0.1:8001/api/%s" . | quote }}
+            {{- end }}
+            {{- else }}
             - name: OPENAI_BASE_URL
               value: {{ include "zelkor-agent.openaiBaseUrl" . | quote }}
             {{- include "zelkor-agent.consumerKeyEnv" (dict "root" . "name" "OPENAI_API_KEY") | nindent 12 }}
+            {{- end }}
             {{- if .Values.platform.defaultLlmModel }}
             - name: DEFAULT_LLM_MODEL
               value: {{ .Values.platform.defaultLlmModel | quote }}
             {{- end }}
+            {{- if not $identity }}
             {{- if .Values.platform.otlp }}
             {{- $rel := include "zelkor-agent.platformReleaseName" . | required "platform.otlp needs platform.releaseName (the platform release that renders the OTLP relay)" }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
@@ -249,6 +331,7 @@ spec:
             {{- range .Values.platform.httpApis }}
             - name: {{ printf "ZELKOR_API_%s_URL" (. | upper | replace "-" "_") | quote }}
               value: {{ printf "http://%s" (include "zelkor-agent.clusterHost" (dict "root" $ "name" (printf "%s-api-%s" $rel .))) | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- range .Values.extraEnv }}
@@ -270,6 +353,10 @@ spec:
       volumes:
         - name: app-tmp
           emptyDir: {}
+        {{- if $identity }}
+        - name: sidecar-tmp
+          emptyDir: {}
+        {{- end }}
       {{- else }}
       {{- $sc := .Values.sidecar | default dict }}
       {{- $authVolMount := include "zelkor-agent.tenantAuthVolumeMount" . | trim }}
