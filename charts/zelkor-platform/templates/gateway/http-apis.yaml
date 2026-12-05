@@ -36,9 +36,15 @@ metadata:
     app.kubernetes.io/component: http-api
 spec:
   endpoints:
+    {{- if $api.ip }}
+    - ip:
+        address: {{ $api.host | quote }}
+        port: {{ $api.port | int }}
+    {{- else }}
     - fqdn:
         hostname: {{ $api.host | quote }}
         port: {{ $api.port | int }}
+    {{- end }}
 {{- if $api.tls }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -55,8 +61,15 @@ spec:
       kind: Backend
       name: {{ $n }}
   validation:
+    {{- if $api.caConfigMap }}
+    caCertificateRefs:
+      - group: ""
+        kind: ConfigMap
+        name: {{ $api.caConfigMap | quote }}
+    {{- else }}
     wellKnownCACertificates: System
-    hostname: {{ $api.host | quote }}
+    {{- end }}
+    hostname: {{ $api.serverName | quote }}
 {{- end }}
 {{- if $api.prefix }}
 ---

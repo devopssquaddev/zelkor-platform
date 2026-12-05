@@ -177,3 +177,44 @@ def test_http_apis_need_the_ai_gateway(tmp_path):
     r = _render(tmp_path, [GITHUB], "--set", "workspace.models.enabled=false")
     assert r.returncode != 0
     assert "workspace.tools.httpApis needs the AI gateway" in r.stderr
+
+
+# --- G1: private CA and server name ------------------------------------------------------------
+
+KUBE = {"name": "kube-prod", "url": "https://10.0.0.5:6443",
+        "credential": {"secretRef": "kube-prod-token"},
+        "tls": {"caConfigMap": "kube-prod-ca", "serverName": "kubernetes"},
+        "rules": [{"action": "Allow", "methods": ["GET"]}]}
+
+
+def test_private_ca_and_ip_upstream(tmp_path):
+    docs = _api_docs(tmp_path, [KUBE])
+    backend = _one(docs, "Backend", "zelkor-platform-api-kube-prod")
+    assert backend["spec"]["endpoints"] == [{"ip": {"address": "10.0.0.5", "port": 6443}}]
+    v = _one(docs, "BackendTLSPolicy", "zelkor-platform-api-kube-prod-tls")["spec"]["validation"]
+    assert v == {"caCertificateRefs": [{"group": "", "kind": "ConfigMap", "name": "kube-prod-ca"}],
+                 "hostname": "kubernetes"}
+
+
+def test_server_name_without_ca_keeps_system_cas(tmp_path):
+    api = dict(GITHUB, tls={"serverName": "github.com"})
+    v = _one(_api_docs(tmp_path, [api]), "BackendTLSPolicy", "zelkor-platform-api-github-tls")["spec"]["validation"]
+    assert v == {"wellKnownCACertificates": "System", "hostname": "github.com"}
+
+
+def test_ca_without_server_name_verifies_the_url_host(tmp_path):
+    api = dict(GITHUB, url="https://git.internal.example", tls={"caConfigMap": "corp-ca"})
+    v = _one(_api_docs(tmp_path, [api]), "BackendTLSPolicy", "zelkor-platform-api-github-tls")["spec"]["validation"]
+    assert v["hostname"] == "git.internal.example"
+    assert v["caCertificateRefs"][0]["name"] == "corp-ca"
+
+
+@pytest.mark.parametrize(("patch", "needle"), [
+    ({"url": "https://10.0.0.5:6443", "tls": {"caConfigMap": "ca"}}, "serverName"),  # IP needs a name to verify
+    ({"url": "http://10.0.0.5:8080", "tls": {"caConfigMap": "ca"}}, "https"),          # tls only for https
+    ({"tls": {"serverName": "10.0.0.5"}}, "serverName"),                                # IP is not a server name
+    ({"tls": {"insecureSkipVerify": True}}, "insecureSkipVerify"),                     # no way to turn off checks
+])
+def test_invalid_tls_settings_fail(tmp_path, patch, needle):
+    r = _render(tmp_path, [dict(GITHUB, **patch)])
+    assert r.returncode != 0 and needle in r.stderr, r.stderr

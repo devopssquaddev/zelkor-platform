@@ -81,9 +81,11 @@ helm upgrade zelkor-platform charts/zelkor-platform -n zelkor --reuse-values -f 
 | Field | Meaning |
 | :--- | :--- |
 | `name` | Lower-case DNS label. The gateway route (its hostname) is `<release>-api-<name>`. |
-| `url` | `http://` or `https://` base URL. A path (for example `/api/v2`) is prepended to every call. HTTPS uses the system CA bundle. |
+| `url` | `http://` or `https://` base URL. A path (for example `/api/v2`) is prepended to every call. HTTPS uses the system CA bundle unless `tls.caConfigMap` is set. |
 | `credential.secretRef` | Secret in the platform namespace whose key `credential` is the header value. Optional. |
 | `credential.header` | Header to set. Default `Authorization`. Whatever the caller sent in that header is replaced. |
+| `tls.caConfigMap` | ConfigMap in the platform namespace whose key `ca.crt` is the CA that signed the server certificate. Replaces the system CA bundle. HTTPS only. |
+| `tls.serverName` | DNS name the server certificate is checked against. Default: the URL host. Required when the URL host is an IP. |
 | `rules` | Checked top to bottom; the first match decides. No match means `403`. At least one `Allow` is required. |
 | `rules[].methods` | Upper-case HTTP methods. Empty means any method. |
 | `rules[].path` | A string is a path prefix. Or `{type: Exact \| PathPrefix \| RegularExpression, value}`. Matched on the path the agent sent, without the query string. |
@@ -115,6 +117,36 @@ Send no key. The sidecar adds the agent's gateway key. The gateway checks the ru
 | Any call from a pod without the agent key | `401` |
 
 `kubectl -n <agent-namespace> get secret github-api` returns `NotFound`: the token lives only in the platform namespace.
+
+## Private CA: a Kubernetes API server
+
+Internal services and Kubernetes API servers use their own CA and are often reached by IP. Put the CA in a ConfigMap and name a DNS entry from the server certificate (`kubernetes` is in every API server certificate):
+
+```bash
+kubectl -n zelkor create configmap kube-prod-ca --from-file=ca.crt=./kube-prod-ca.crt
+kubectl -n zelkor create secret generic kube-prod-token \
+  --from-literal=credential="Bearer $READONLY_SA_TOKEN"
+```
+
+```yaml
+workspace:
+  tools:
+    httpApis:
+      - name: kube-prod
+        url: https://10.0.0.5:6443
+        credential:
+          secretRef: kube-prod-token
+        tls:
+          caConfigMap: kube-prod-ca
+          serverName: kubernetes
+        rules:
+          - action: Deny          # secrets in any namespace
+            path: {type: RegularExpression, value: "/secrets(/|$)"}
+          - action: Allow
+            methods: [GET]
+```
+
+There is no switch to skip certificate checks: a wrong CA or name fails the call with `503`.
 
 ## Limits
 
