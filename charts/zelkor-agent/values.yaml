@@ -63,6 +63,17 @@ app:
   # Opt-in public route on the platform Gateway (whole host). Empty: ClusterIP only.
   httpRoute:
     hostname: ""
+  # H2 workload identity: a zelkor-sidecar (app mode) holds this app's own gateway key
+  # ({release}-ai-gateway-consumer, key app-<consumer>); the app calls 127.0.0.1:8001 and holds
+  # no key. The consumer must be listed in the platform's workspace.models.appConsumers.
+  identity:
+    sidecar: false
+    # Platform appConsumers entry. Empty: the release name.
+    consumer: ""
+    # Tenant stamped on the app's traces. Empty: the consumer.
+    tenant: ""
+    # Per-call max_tokens cap (0 = none).
+    maxTokens: 0
 
 sidecar:
   image:

@@ -136,8 +136,7 @@
             "orgMappings": {
               "type": "object",
               "description": "Values under platform.tenants.orgMappings.",
-              "properties": {
-              }
+              "properties": {}
             },
             "jwt": {
               "type": "object",
@@ -825,6 +824,15 @@
               "type": "string",
               "description": "Value for workspace.models.consumerKey."
             },
+            "appConsumers": {
+              "type": "array",
+              "description": "Per-app gateway client ids (runtime: app workload identity); each gets key app-<name> in the consumer Secret.",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$"
+              },
+              "uniqueItems": true
+            },
             "defaultModel": {
               "type": "string",
               "description": "Value for workspace.models.defaultModel."
@@ -1326,8 +1334,7 @@
                 "extraRailsConfig": {
                   "type": "object",
                   "description": "Values under workspace.policies.nemo.extraRailsConfig.",
-                  "properties": {
-                  }
+                  "properties": {}
                 },
                 "resources": {
                   "type": "object",
@@ -3316,8 +3323,7 @@
             "graphs": {
               "type": "object",
               "description": "Values under workload.agents.graphs.",
-              "properties": {
-              }
+              "properties": {}
             },
             "graphModules": {
               "type": "object",
@@ -3689,8 +3695,7 @@
             "labels": {
               "type": "object",
               "description": "Values under observability.serviceMonitor.labels.",
-              "properties": {
-              }
+              "properties": {}
             },
             "interval": {
               "type": "string",
@@ -3702,8 +3707,7 @@
         "monitoringNamespaceSelector": {
           "type": "object",
           "description": "Namespace labels for Prometheus scrapes of MCP metrics (port 9090).",
-          "properties": {
-          }
+          "properties": {}
         }
       },
       "additionalProperties": false
@@ -3735,8 +3739,7 @@
             "parameters": {
               "type": "object",
               "description": "CNPG postgresql.parameters. Values are strings.",
-              "properties": {
-              }
+              "properties": {}
             },
             "storage": {
               "type": "object",
@@ -3950,8 +3953,7 @@
             "overhead": {
               "type": "object",
               "description": "Values under security.sandbox.overhead.",
-              "properties": {
-              }
+              "properties": {}
             },
             "nodes": {
               "type": "object",
@@ -3960,8 +3962,7 @@
                 "selector": {
                   "type": "object",
                   "description": "Values under security.sandbox.nodes.selector.",
-                  "properties": {
-                  }
+                  "properties": {}
                 },
                 "tolerations": {
                   "type": "array",
@@ -4324,8 +4325,7 @@
             "nodeSelector": {
               "type": "object",
               "description": "Values under gateway.envoyProxy.nodeSelector.",
-              "properties": {
-              }
+              "properties": {}
             },
             "service": {
               "type": "object",
@@ -4405,8 +4405,7 @@
         "annotations": {
           "type": "object",
           "description": "Values under gateway.annotations.",
-          "properties": {
-          }
+          "properties": {}
         },
         "tls": {
           "type": "object",
@@ -5276,8 +5275,7 @@
         "nodeSelector": {
           "type": "object",
           "description": "Values under seaweedfs.nodeSelector.",
-          "properties": {
-          }
+          "properties": {}
         },
         "persistence": {
           "type": "object",
@@ -5443,7 +5441,7 @@
     },
     "aiGateway": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -5454,7 +5452,7 @@
     },
     "auth": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -5465,7 +5463,7 @@
     },
     "langfuse": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -5476,7 +5474,7 @@
     },
     "aegra": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -5487,7 +5485,7 @@
     },
     "guardrails": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "nemo": {
           "type": "object",
@@ -5505,7 +5503,7 @@
     },
     "mcp": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "enabled": {
           "type": "boolean",
@@ -5516,7 +5514,7 @@
     },
     "logging": {
       "type": "object",
-      "description": "REMOVED in V2 — use platform.* / workspace.* / workload.*. Supplying values fails at render.",
+      "description": "REMOVED in V2 \u2014 use platform.* / workspace.* / workload.*. Supplying values fails at render.",
       "properties": {
         "level": {
           "type": "string",

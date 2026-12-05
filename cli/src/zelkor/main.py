@@ -1366,10 +1366,13 @@ def deploy_agent(
     a2a_framework: str = "pydantic-ai",
     egress_only: bool = False,
     app_port: int = 0,
+    app_identity: bool = False,
 ) -> dict[str, Any]:
     if approval_threshold:
         raise RuntimeError(UPGRADE)
     runtime = (runtime or "aegra").strip().lower()
+    if app_identity and runtime != "app":
+        raise RuntimeError("--app-identity needs --runtime app (agents already run behind the sidecar)")
     if runtime == "app":
         given = {"tool_prefixes": tool_prefixes, "all_tools": all_tools, "max_tokens": max_tokens,
                  "run_timeout": run_timeout, "egress_only": egress_only}
@@ -1380,7 +1383,7 @@ def deploy_agent(
         return _deploy_app(root=root, env=env, push=push, name=graph_id_flag, port=app_port,
                            agent_chart=agent_chart, platform_chart=platform_chart, runner=runner,
                            skip_build=skip_build, image_registry=image_registry,
-                           agent_namespace=agent_namespace)
+                           agent_namespace=agent_namespace, identity=app_identity)
     stateless_refusal = ""
     if egress_only and runtime == "aegra":
         runtime = "a2a"  # the stateless (no-DB) sidecar wrap requires a non-aegra bridge
@@ -1519,6 +1522,20 @@ def deploy_agent(
     return {"release": release, "graph_id": shape.graph_id, "as_default": as_default, "image": image_ref}
 
 
+def ensure_app_consumer(env: Env, info: PlatformInfo, consumer: str, *, platform_chart: Path,
+                        runner: Optional[RunFn]) -> None:
+    """H2: list the app in the platform's workspace.models.appConsumers (its own gateway key)."""
+    models = _mapping(_mapping(info.helm_values.get("workspace")).get("models"))
+    current = [str(c) for c in (models.get("appConsumers") or [])]
+    if consumer in current:
+        return
+    wanted = json.dumps([*current, consumer])
+    logger.info("helm upgrade platform %s appConsumers += %s", info.release, consumer)
+    _run(helm_argv(env, "upgrade", info.release, str(platform_chart), "--reuse-values",
+                   "--set-json", f"workspace.models.appConsumers={wanted}"),
+         runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
+
+
 def _deploy_app(
     *,
     root: Path,
@@ -1532,6 +1549,7 @@ def _deploy_app(
     skip_build: bool,
     image_registry: str,
     agent_namespace: str,
+    identity: bool = False,
 ) -> dict[str, Any]:
     """H1 runtime app: build the project's own Dockerfile and run it with no sidecar.
 
@@ -1552,6 +1570,8 @@ def _deploy_app(
     info = discover_platform(env, runner=runner)
     agent_ns = (agent_namespace or "").strip() or env.namespace
     bind_worker_to_agent_namespace(info, agent_ns, env.namespace)
+    if identity:  # before the Secret copy: the copy must already carry the app's key
+        ensure_app_consumer(env, info, release, platform_chart=platform_chart, runner=runner)
     if agent_ns != env.namespace:
         copy_named_secrets(
             env,
@@ -1577,7 +1597,9 @@ def _deploy_app(
     overlay: dict[str, Any] = {
         "graphId": release,
         "runtime": "app",
-        "app": {"port": port},
+        "app": {"port": port, **({"identity": {"sidecar": True, "consumer": release}} if identity else {})},
+        **({"sidecar": {"image": {"tag": os.environ["ZELKOR_SIDECAR_TAG"]}}}
+           if identity and os.getenv("ZELKOR_SIDECAR_TAG") else {}),
         "image": {"repository": image_repo, "tag": tag},
         "sharedRoute": {"gatewayName": info.gateway_name, "gatewayNamespace": info.gateway_namespace},
         "platform": {
@@ -1630,6 +1652,7 @@ _VALUES_FILE_KEYS = {
     "runtime": ("--runtime", "runtime"),
     "a2a_framework": ("--a2a-framework", "image"),
     "port": ("--port", "app.port"),
+    "app_identity": ("--app-identity", "app.identity.sidecar"),
 }
 _FLAG_DEFAULTS = {"runtime": "aegra", "a2a_framework": "pydantic-ai", "max_tokens": 0, "port": 0}
 
@@ -1714,6 +1737,13 @@ def deploy_from_values(
     agent_ns = (agent_namespace or "").strip() or env.namespace
     fill_langfuse_from_secret(env, info, runner=runner)
     bind_worker_to_agent_namespace(info, agent_ns, env.namespace)
+    app_identity = _mapping(_mapping(file_values.get("app")).get("identity"))
+    if file_runtime == "app" and app_identity.get("sidecar"):
+        # before the Secret copy below: the copy must already carry the app's key
+        consumer = str(app_identity.get("consumer") or helm_release_name(graph_id))
+        ensure_app_consumer(env, info, consumer, platform_chart=platform_chart, runner=runner)
+        file_values = dict(file_values)
+        file_values["app"] = {**_mapping(file_values.get("app")), "identity": {**app_identity, "consumer": consumer}}
     if agent_ns != env.namespace:
         copy_verify_configmaps(
             env,
@@ -2198,6 +2228,8 @@ def main(argv: Optional[list[str]] = None, runner: Optional[RunFn] = None) -> in
                        help="agent runtime: aegra (LangGraph / Deep Agents), a2a (any A2A server), opencode, "
                             "or app (any container that calls an LLM; builds your Dockerfile, needs --port)")
         p.add_argument("--port", type=int, default=0, help="--runtime app: the port your app serves HTTP on")
+        p.add_argument("--app-identity", action="store_true",
+                       help="--runtime app: own gateway key held by a sidecar (the app holds no key)")
         p.add_argument("--a2a-framework", default="pydantic-ai", choices=["pydantic-ai", "crewai"],
                        help="base image for a deploy-first --runtime a2a project")
         p.add_argument(
@@ -2373,6 +2405,7 @@ def main(argv: Optional[list[str]] = None, runner: Optional[RunFn] = None) -> in
                 a2a_framework=getattr(args, "a2a_framework", "pydantic-ai") or "pydantic-ai",
                 egress_only=bool(getattr(args, "egress_only", False)),
                 app_port=int(getattr(args, "port", 0) or 0),
+                app_identity=bool(getattr(args, "app_identity", False)),
             )
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

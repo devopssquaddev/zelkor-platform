@@ -19,6 +19,10 @@ data:
   {{- /* Still accepted until the next rotation, so pods that have not restarted keep working. */}}
   agents-previous: {{ $keys.previous | b64enc | quote }}
   {{- end }}
+  {{- /* H2: one client id per runtime: app workload; the gateway names it in x-zelkor-caller. */}}
+  {{- range $name, $key := ($keys.apps | default dict) }}
+  {{ printf "app-%s" $name }}: {{ $key | b64enc | quote }}
+  {{- end }}
 {{- if .Values.guardrails.nemo.enabled }}
 ---
 apiVersion: v1

@@ -1741,7 +1741,11 @@ Only NeMo's own key opens the provider route on its separate hostname, so the by
 {{- $previous = index $s.data "agents-previous" | default "" | b64dec -}}
 {{- end -}}
 {{- end -}}
-{{- $_ := set .Values "_zelkorAiGatewayKeys" (dict "agents" $agents "nemo" $nemo "previous" $previous) -}}
+{{- $apps := dict -}}
+{{- range ((.Values.aiGateway).appConsumers | default list) -}}
+{{- $_ := set $apps . (include "zelkor-platform.aiGatewaySecretKey" (dict "root" $ "secret" $consumer "key" (printf "app-%s" .))) -}}
+{{- end -}}
+{{- $_ := set .Values "_zelkorAiGatewayKeys" (dict "agents" $agents "nemo" $nemo "previous" $previous "apps" $apps) -}}
 {{- end -}}
 {{- index .Values "_zelkorAiGatewayKeys" | toJson -}}
 {{- end }}
