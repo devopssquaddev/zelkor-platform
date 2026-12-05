@@ -42,6 +42,7 @@ def test_app_is_one_hardened_container_without_sidecar_or_datastores():
     assert "initContainers" not in spec
     assert spec["runtimeClassName"] == "gvisor"
     assert spec["automountServiceAccountToken"] is False
+    assert spec["enableServiceLinks"] is False  # no *_SERVICE_HOST env naming platform datastores
     assert pod["metadata"]["labels"]["zelkor.io/runtime"] == "app"
     assert pod["metadata"]["labels"]["zelkor.io/datastores"] == "none"
     # still an agent workload for platform policies, DNS lockdown, S-tests and the CLI

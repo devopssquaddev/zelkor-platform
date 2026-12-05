@@ -265,6 +265,8 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
       automountServiceAccountToken: false
+      # No *_SERVICE_HOST / *_PORT env: the app learns no datastore addresses from Kubernetes.
+      enableServiceLinks: false
       volumes:
         - name: app-tmp
           emptyDir: {}
