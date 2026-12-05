@@ -1779,6 +1779,19 @@
                         }
                       }
                     }
+                  },
+                  "tls": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "https only. caConfigMap: ConfigMap (key ca.crt) in the platform namespace replacing the system CAs. serverName: DNS name the certificate is verified against (required for an IP url).",
+                    "properties": {
+                      "caConfigMap": {
+                        "type": "string"
+                      },
+                      "serverName": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               }

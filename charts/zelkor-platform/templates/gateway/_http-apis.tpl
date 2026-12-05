@@ -1,7 +1,7 @@
 {{- /*
 CE-15a-4: secretless HTTP APIs. Validates workspace.tools.httpApis and stores the normalized list
-as JSON in .Values.__httpApis: [{name, host, port, tls, prefix, credential:{secretRef, header},
-rules:[{name, action, cel}]}]. Rules become first-match SecurityPolicy authorization CEL on the
+as JSON in .Values.__httpApis: [{name, host, port, ip, tls, caConfigMap, serverName, prefix,
+credential:{secretRef, header}, rules:[{name, action, cel}]}]. Rules become first-match SecurityPolicy authorization CEL on the
 agent-visible path; no match = Deny.
 */}}
 {{- define "zelkor-platform.compile.httpApis" -}}
@@ -17,8 +17,8 @@ agent-visible path; no match = Deny.
 {{- $at := printf "workspace.tools.httpApis[%d]" $idx -}}
 {{- if not (kindIs "map" $item) -}}{{- fail (printf "%s must be an object" $at) -}}{{- end -}}
 {{- range $k, $_ := $item -}}
-{{- if not (has $k (list "name" "url" "credential" "rules")) -}}
-{{- fail (printf "%s: unknown key %q (allowed: name, url, credential, rules)" $at $k) -}}
+{{- if not (has $k (list "name" "url" "credential" "rules" "tls")) -}}
+{{- fail (printf "%s: unknown key %q (allowed: name, url, credential, rules, tls)" $at $k) -}}
 {{- end -}}
 {{- end -}}
 {{- $name := $item.name | default "" | toString | trim -}}
@@ -35,6 +35,27 @@ agent-visible path; no match = Deny.
 {{- end -}}
 {{- $tls := eq $u.scheme "https" -}}
 {{- $port := include "zelkor-platform.urlPort" (dict "url" $url "default" (ternary 443 80 $tls)) | int -}}
+{{- /* G1: tls.caConfigMap (ConfigMap with ca.crt in this namespace) replaces the system CAs;
+     tls.serverName is the name the certificate is verified against (required for an IP url,
+     which BackendTLSPolicy cannot use as a hostname). There is no switch to skip verification. */ -}}
+{{- $ipRe := "^([0-9]{1,3}\\.){3}[0-9]{1,3}$|:" -}}
+{{- $isIP := regexMatch $ipRe $u.hostname -}}
+{{- $tc := $item.tls | default dict -}}
+{{- if not (kindIs "map" $tc) -}}{{- fail (printf "%s.tls must be an object" $at) -}}{{- end -}}
+{{- range $k, $_ := $tc -}}
+{{- if not (has $k (list "caConfigMap" "serverName")) -}}
+{{- fail (printf "%s.tls: unknown key %q (allowed: caConfigMap, serverName)" $at $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $tc (not $tls) -}}{{- fail (printf "%s.tls applies only to https urls" $at) -}}{{- end -}}
+{{- $caCm := $tc.caConfigMap | default "" | toString | trim -}}
+{{- $serverName := $tc.serverName | default "" | toString | trim -}}
+{{- if and $serverName (or (regexMatch $ipRe $serverName) (not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" $serverName))) -}}
+{{- fail (printf "%s.tls.serverName %q must be a DNS name from the server certificate, not an IP" $at $serverName) -}}
+{{- end -}}
+{{- if and $tls $isIP (not $serverName) -}}
+{{- fail (printf "%s: an https url with an IP needs tls.serverName (a DNS name in the server certificate, e.g. kubernetes)" $at) -}}
+{{- end -}}
 {{- $cred := dict -}}
 {{- if $item.credential -}}
 {{- $c := $item.credential -}}
@@ -85,7 +106,8 @@ agent-visible path; no match = Deny.
 {{- if eq $allows 0 -}}
 {{- fail (printf "%s.rules needs at least one Allow rule (no match = 403)" $at) -}}
 {{- end -}}
-{{- $out = append $out (dict "name" $name "host" $u.hostname "port" $port "tls" $tls
+{{- $out = append $out (dict "name" $name "host" $u.hostname "port" $port "ip" $isIP "tls" $tls
+      "caConfigMap" $caCm "serverName" ($serverName | default $u.hostname)
       "prefix" ($u.path | default "" | trimSuffix "/") "credential" $cred "rules" $rules) -}}
 {{- end -}}
 {{- $_ := set $root.Values "__httpApis" ($out | toJson) -}}

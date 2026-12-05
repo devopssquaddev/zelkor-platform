@@ -36,9 +36,15 @@ metadata:
     app.kubernetes.io/component: http-api
 spec:
   endpoints:
+    {{- if $api.ip }}
+    - ip:
+        address: {{ $api.host | quote }}
+        port: {{ $api.port | int }}
+    {{- else }}
     - fqdn:
         hostname: {{ $api.host | quote }}
         port: {{ $api.port | int }}
+    {{- end }}
 {{- if $api.tls }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -55,8 +61,15 @@ spec:
       kind: Backend
       name: {{ $n }}
   validation:
+    {{- if $api.caConfigMap }}
+    caCertificateRefs:
+      - group: ""
+        kind: ConfigMap
+        name: {{ $api.caConfigMap | quote }}
+    {{- else }}
     wellKnownCACertificates: System
-    hostname: {{ $api.host | quote }}
+    {{- end }}
+    hostname: {{ $api.serverName | quote }}
 {{- end }}
 {{- if $api.prefix }}
 ---
@@ -119,10 +132,15 @@ spec:
             type: PathPrefix
             value: /
       filters:
-        {{- /* The upstream sees its own host (virtual-hosted APIs reject the relay's hostname). */}}
+        {{- /* The upstream sees its own host (virtual-hosted APIs reject the relay's hostname). An IP is
+             not allowed here (Gateway API): an https IP upstream gets its TLS server name, a plain
+             http IP upstream keeps no rewrite. */}}
+        {{- $rewriteHost := ternary $api.serverName $api.host $api.ip }}
+        {{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$|:" $rewriteHost) }}
         - type: URLRewrite
           urlRewrite:
-            hostname: {{ $api.host | quote }}
+            hostname: {{ $rewriteHost | quote }}
+        {{- end }}
         {{- if $api.prefix }}
         - type: ExtensionRef
           extensionRef:

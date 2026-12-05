@@ -177,3 +177,62 @@ def test_http_apis_need_the_ai_gateway(tmp_path):
     r = _render(tmp_path, [GITHUB], "--set", "workspace.models.enabled=false")
     assert r.returncode != 0
     assert "workspace.tools.httpApis needs the AI gateway" in r.stderr
+
+
+# --- G1: private CA and server name ------------------------------------------------------------
+
+KUBE = {"name": "kube-prod", "url": "https://10.0.0.5:6443",
+        "credential": {"secretRef": "kube-prod-token"},
+        "tls": {"caConfigMap": "kube-prod-ca", "serverName": "kubernetes"},
+        "rules": [{"action": "Allow", "methods": ["GET"]}]}
+
+
+def test_private_ca_and_ip_upstream(tmp_path):
+    docs = _api_docs(tmp_path, [KUBE])
+    backend = _one(docs, "Backend", "zelkor-platform-api-kube-prod")
+    assert backend["spec"]["endpoints"] == [{"ip": {"address": "10.0.0.5", "port": 6443}}]
+    v = _one(docs, "BackendTLSPolicy", "zelkor-platform-api-kube-prod-tls")["spec"]["validation"]
+    assert v == {"caCertificateRefs": [{"group": "", "kind": "ConfigMap", "name": "kube-prod-ca"}],
+                 "hostname": "kubernetes"}
+
+
+def test_server_name_without_ca_keeps_system_cas(tmp_path):
+    api = dict(GITHUB, tls={"serverName": "github.com"})
+    v = _one(_api_docs(tmp_path, [api]), "BackendTLSPolicy", "zelkor-platform-api-github-tls")["spec"]["validation"]
+    assert v == {"wellKnownCACertificates": "System", "hostname": "github.com"}
+
+
+def test_ca_without_server_name_verifies_the_url_host(tmp_path):
+    api = dict(GITHUB, url="https://git.internal.example", tls={"caConfigMap": "corp-ca"})
+    v = _one(_api_docs(tmp_path, [api]), "BackendTLSPolicy", "zelkor-platform-api-github-tls")["spec"]["validation"]
+    assert v["hostname"] == "git.internal.example"
+    assert v["caCertificateRefs"][0]["name"] == "corp-ca"
+
+
+@pytest.mark.parametrize(("patch", "needle"), [
+    ({"url": "https://10.0.0.5:6443", "tls": {"caConfigMap": "ca"}}, "serverName"),  # IP needs a name to verify
+    ({"url": "http://10.0.0.5:8080", "tls": {"caConfigMap": "ca"}}, "https"),          # tls only for https
+    ({"tls": {"serverName": "10.0.0.5"}}, "serverName"),                                # IP is not a server name
+    ({"tls": {"insecureSkipVerify": True}}, "insecureSkipVerify"),                     # no way to turn off checks
+])
+def test_invalid_tls_settings_fail(tmp_path, patch, needle):
+    r = _render(tmp_path, [dict(GITHUB, **patch)])
+    assert r.returncode != 0 and needle in r.stderr, r.stderr
+
+
+def test_ip_upstream_host_rewrite_uses_the_server_name(tmp_path):
+    # Gateway API rejects an IP in URLRewrite.hostname (live: route Accepted=False, 500 direct_response).
+    route = _one(_api_docs(tmp_path, [KUBE]), "HTTPRoute", "zelkor-platform-api-kube-prod")
+    rewrites = [f["urlRewrite"]["hostname"] for rule in route["spec"]["rules"] for f in rule.get("filters") or []
+                if f.get("type") == "URLRewrite" and "hostname" in f.get("urlRewrite", {})]
+    assert rewrites == ["kubernetes"]
+
+
+def test_plain_http_ip_upstream_keeps_no_host_rewrite(tmp_path):
+    api = {"name": "metrics", "url": "http://10.0.0.9:9090", "rules": [{"action": "Allow", "methods": ["GET"]}]}
+    docs = _api_docs(tmp_path, [api])
+    assert _one(docs, "Backend", "zelkor-platform-api-metrics")["spec"]["endpoints"] == [
+        {"ip": {"address": "10.0.0.9", "port": 9090}}]
+    route = _one(docs, "HTTPRoute", "zelkor-platform-api-metrics")
+    assert not [f for rule in route["spec"]["rules"] for f in rule.get("filters") or []
+                if f.get("type") == "URLRewrite" and "hostname" in f.get("urlRewrite", {})]
