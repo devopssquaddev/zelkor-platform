@@ -49,7 +49,20 @@ image:
 # opencode: zelkor-runtime-opencode. Non-aegra runtimes run behind zelkor-sidecar, which owns
 # :8000, tenant auth, threads/runs and the 127.0.0.1:8001 LLM/MCP egress; the runtime
 # container gets no DATABASE_URL, REDIS_URL, provider or consumer key.
+# app (H1): a plain container that calls an LLM (not an agent). One container, no sidecar, no
+# datastores, no MCP; gVisor and default-deny egress to the AI Gateway and relays only. See `app`.
 runtime: aegra
+
+# runtime: app only. The app gets OPENAI_BASE_URL + OPENAI_API_KEY (the consumer key), and
+# ZELKOR_API_<NAME>_URL per platform.httpApis (send the same key as a Bearer token).
+app:
+  # Port the app serves HTTP on. Required for runtime: app.
+  port: 0
+  # HTTP path for startup/liveness/readiness probes. Empty: TCP connect on app.port.
+  healthPath: ""
+  # Opt-in public route on the platform Gateway (whole host). Empty: ClusterIP only.
+  httpRoute:
+    hostname: ""
 
 sidecar:
   image:
@@ -161,7 +174,7 @@ auth:
 # Extra container env (e.g. DEFAULT_LLM_MODEL, QDRANT_COLLECTION for a graph prompt).
 extraEnv: []
 
-# Empty omits the field. Catalog overlays set gvisor.
+# Empty omits the field (runtime: app defaults to gvisor). Catalog overlays set gvisor.
 runtimeClassName: ""
 
 resources:

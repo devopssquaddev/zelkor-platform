@@ -99,8 +99,36 @@
       "enum": [
         "aegra",
         "a2a",
-        "opencode"
+        "opencode",
+        "app"
       ]
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "runtime: app (H1) settings.",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Port the app serves HTTP on; required (1-65535) for runtime: app."
+        },
+        "healthPath": {
+          "type": "string",
+          "description": "HTTP probe path; empty = TCP probe on app.port."
+        },
+        "httpRoute": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hostname": {
+              "type": "string",
+              "description": "Opt-in public hostname on the platform Gateway; empty = ClusterIP only."
+            }
+          }
+        }
+      }
     },
     "sidecar": {
       "type": "object",

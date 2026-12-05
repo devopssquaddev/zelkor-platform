@@ -2183,3 +2183,101 @@ def test_deploy_f_gets_the_platform_http_apis(tmp_path, monkeypatch):
     except RuntimeError:
         pass
     assert captured["overlay"]["platform"]["httpApis"] == ["github", "billing"]
+
+
+# --- H1 runtime: app --------------------------------------------------------------------------
+
+def _app_overlay(tmp_path, monkeypatch, *, top_extra: str = "", **kwargs) -> tuple[dict, dict]:
+    monkeypatch.setattr("zelkor.main.ROLLOUT_WAIT_SEC", 0.0, raising=False)
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    captured: dict = {}
+    try:
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform",
+                     runner=_no_aegra_runner(captured, top_extra=top_extra), runtime="app",
+                     graph_id_flag="Holmes", app_port=5050, **kwargs)
+    except RuntimeError:
+        pass  # the mocked rollout never reports ready; the overlay is captured at helm upgrade
+    assert "overlay" in captured, "helm upgrade was not reached"
+    return captured["overlay"], captured
+
+
+@pytest.mark.parametrize("top_extra", ["", PERIMETER])
+def test_app_deploy_builds_own_dockerfile_without_sidecar(tmp_path, monkeypatch, top_extra):
+    ov, captured = _app_overlay(tmp_path, monkeypatch, top_extra=top_extra)
+    assert ov["runtime"] == "app" and ov["app"] == {"port": 5050}
+    assert ov["graphId"] == "holmes"
+    assert ov["image"]["repository"].endswith("/zelkor-app-holmes")
+    assert "sidecar" not in ov and "auth" not in ov
+    assert set(ov["platform"]) >= {"releaseName", "openaiBaseUrl"}
+    assert not {"databaseUrl", "valkeyUrl", "mcpUrl"} & set(ov["platform"])
+    assert ov["security"]["networkPolicies"]["enabled"] is True  # on every profile
+    (build,) = [c for c in captured["commands"] if c[:2] == ["docker", "build"]]
+    assert build[-1] == str(tmp_path)  # the project's own Dockerfile, no generated one
+
+
+@pytest.mark.parametrize(("kwargs", "flag"), [
+    ({"tool_prefixes": "postgres"}, "--tools"),
+    ({"all_tools": True}, "--all-tools"),
+    ({"max_tokens": 100}, "--max-tokens"),
+    ({"run_timeout": "60s"}, "--timeout"),
+    ({"egress_only": True}, "--egress-only"),
+])
+def test_app_deploy_refuses_agent_only_flags(tmp_path, kwargs, flag):
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match=flag):
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, skip_build=True, runtime="app", app_port=5050, runner=_no_cluster,
+                     agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform", **kwargs)
+
+
+@pytest.mark.parametrize(("port", "dockerfile", "message"), [
+    (0, True, "--port"),
+    (5050, False, "Dockerfile"),
+])
+def test_app_deploy_needs_port_and_dockerfile(tmp_path, port, dockerfile, message):
+    if dockerfile:
+        (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match=message):
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, skip_build=True, runtime="app", app_port=port, runner=_no_cluster,
+                     agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform")
+
+
+def test_deploy_f_app_on_perimeter_is_not_wrapped(tmp_path, monkeypatch):
+    monkeypatch.setattr("zelkor.main.ROLLOUT_WAIT_SEC", 0.0, raising=False)
+    values = tmp_path / "values.yaml"
+    values.write_text("graphId: holmes\nruntime: app\napp:\n  port: 5050\n"
+                      "image:\n  repository: ghcr.io/acme/holmes\n  digest: sha256:" + "a" * 64 + "\n",
+                      encoding="utf-8")
+    captured: dict = {}
+    try:
+        deploy_from_values(values_path=values,
+                           env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                           agent_chart=ROOT / "charts" / "zelkor-agent",
+                           platform_chart=ROOT / "charts" / "zelkor-platform",
+                           runner=_no_aegra_runner(captured, top_extra=PERIMETER))
+    except RuntimeError:
+        pass
+    ov = captured["overlay"]
+    assert ov["runtime"] == "app"
+    assert not (ov.get("sidecar") or {}).get("stateless")
+    assert ov["security"]["networkPolicies"]["enabled"] is True
+
+
+def test_app_deploy_exports_traces_through_the_otlp_relay(tmp_path, monkeypatch):
+    otlp = "  telemetry:\n    otlp:\n      endpoint: http://collector.obs:4318\n"
+    monkeypatch.setattr("zelkor.main.ROLLOUT_WAIT_SEC", 0.0, raising=False)
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    captured: dict = {}
+    try:
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform", runtime="app", app_port=5050,
+                     runner=_no_aegra_runner(captured, top_extra=PERIMETER, platform_extra=otlp))
+    except RuntimeError:
+        pass
+    assert captured["overlay"]["platform"]["otlp"] is True

@@ -515,7 +515,11 @@ def _jwt_from_env_map(info: PlatformInfo, env_map: dict[str, str]) -> None:
     info.jwt_org_mappings = mappings if isinstance(mappings, dict) else {}
 
 
-RUNTIMES = ("aegra", "a2a", "opencode")
+RUNTIMES = ("aegra", "a2a", "opencode", "app")
+APP_FLAG_REFUSALS = (
+    ("tool_prefixes", "--tools"), ("all_tools", "--all-tools"), ("max_tokens", "--max-tokens"),
+    ("run_timeout", "--timeout"), ("egress_only", "--egress-only"),
+)
 A2A_FRAMEWORKS = ("pydantic-ai", "crewai")
 
 
@@ -550,11 +554,16 @@ def _apply_stateless_wrap(overlay: dict[str, Any], info: PlatformInfo) -> None:
     # CE-15a-3: Langfuse is off in perimeter. When the platform has a BYO OTLP collector it
     # renders an OTLP relay on the gateway (needs the AI gateway's consumer key); the sidecar
     # exports there, so the pod's egress stays gateway + DNS and the collector stays private.
+    if platform_otlp_relay(info):
+        platform["otlp"] = True
+
+
+def platform_otlp_relay(info: PlatformInfo) -> bool:
+    """True when the platform renders the OTLP relay on the gateway (BYO OTLP endpoint + AI gateway)."""
     hv = info.helm_values
     otlp = (((hv.get("platform") or {}).get("telemetry") or {}).get("otlp") or {})
     ai_gateway_on = (hv.get("aiGateway") or {}).get("enabled", True) is not False
-    if str(otlp.get("endpoint") or "").strip() and ai_gateway_on:
-        platform["otlp"] = True
+    return bool(str(otlp.get("endpoint") or "").strip()) and ai_gateway_on
 
 
 HOST_MAP_WAIT_SEC = float(os.getenv("ZELKOR_HOST_MAP_WAIT_SEC", "120"))
@@ -1356,10 +1365,22 @@ def deploy_agent(
     runtime: str = "aegra",
     a2a_framework: str = "pydantic-ai",
     egress_only: bool = False,
+    app_port: int = 0,
 ) -> dict[str, Any]:
     if approval_threshold:
         raise RuntimeError(UPGRADE)
     runtime = (runtime or "aegra").strip().lower()
+    if runtime == "app":
+        given = {"tool_prefixes": tool_prefixes, "all_tools": all_tools, "max_tokens": max_tokens,
+                 "run_timeout": run_timeout, "egress_only": egress_only}
+        refused = [flag for key, flag in APP_FLAG_REFUSALS if given[key]]
+        if refused:
+            raise RuntimeError(f"--runtime app does not take {', '.join(refused)} (an app gets no MCP tools, "
+                               "run limits or sidecar; its egress is always locked to the gateway)")
+        return _deploy_app(root=root, env=env, push=push, name=graph_id_flag, port=app_port,
+                           agent_chart=agent_chart, platform_chart=platform_chart, runner=runner,
+                           skip_build=skip_build, image_registry=image_registry,
+                           agent_namespace=agent_namespace)
     stateless_refusal = ""
     if egress_only and runtime == "aegra":
         runtime = "a2a"  # the stateless (no-DB) sidecar wrap requires a non-aegra bridge
@@ -1498,6 +1519,97 @@ def deploy_agent(
     return {"release": release, "graph_id": shape.graph_id, "as_default": as_default, "image": image_ref}
 
 
+def _deploy_app(
+    *,
+    root: Path,
+    env: Env,
+    push: bool,
+    name: str,
+    port: int,
+    agent_chart: Path,
+    platform_chart: Path,
+    runner: Optional[RunFn],
+    skip_build: bool,
+    image_registry: str,
+    agent_namespace: str,
+) -> dict[str, Any]:
+    """H1 runtime app: build the project's own Dockerfile and run it with no sidecar.
+
+    The app reaches only the AI Gateway (consumer key), the HTTP-API relays and the OTLP relay.
+    Works on full and perimeter platforms alike: it needs no database.
+    """
+    if not 1 <= port <= 65535:
+        raise RuntimeError("--runtime app needs --port (the port your app serves HTTP on)")
+    if not (root / "Dockerfile").is_file():
+        raise RuntimeError(f"--runtime app builds your own Dockerfile: none found in {root}")
+    release = helm_release_name(name or root.resolve().name)
+    registry = (image_registry or os.getenv("ZELKOR_IMAGE_REGISTRY", "")).strip().rstrip("/")
+    if not _is_kind(env) and not registry:
+        raise RuntimeError(
+            "Set ZELKOR_IMAGE_REGISTRY or pass --registry when deploying to a non-kind cluster"
+        )
+    registry = registry or "ghcr.io/devopssquaddev"
+    info = discover_platform(env, runner=runner)
+    agent_ns = (agent_namespace or "").strip() or env.namespace
+    bind_worker_to_agent_namespace(info, agent_ns, env.namespace)
+    if agent_ns != env.namespace:
+        copy_named_secrets(
+            env,
+            agent_ns,
+            # AI Gateway caller key: the agent chart reads it from this Secret (gateway refuses /v1 without it).
+            [str(item.get("name") or "") for item in info.image_pull_secrets]
+            + [f"{info.release}-ai-gateway-consumer"],
+            runner=runner,
+        )
+    tag = os.getenv("ZELKOR_IMAGE_TAG") or ("dev" if not push else time.strftime("%Y%m%d%H%M%S"))
+    image_repo = f"{registry}/zelkor-app-{release}"
+    image_ref = f"{image_repo}:{tag}"
+    if not skip_build:
+        logger.info("building %s from %s/Dockerfile", image_ref, root)
+        _run(["docker", "build", "--progress=plain", "-t", image_ref, str(root)], runner=runner)
+        if push:
+            logger.info("push %s", image_ref)
+            _run(["docker", "push", image_ref], runner=runner)
+        elif _is_kind(env):
+            cluster = _kind_cluster_name(env)
+            logger.info("kind load %s cluster=%s", image_ref, cluster)
+            _run(["kind", "load", "docker-image", image_ref, "--name", cluster], runner=runner)
+    overlay: dict[str, Any] = {
+        "graphId": release,
+        "runtime": "app",
+        "app": {"port": port},
+        "image": {"repository": image_repo, "tag": tag},
+        "sharedRoute": {"gatewayName": info.gateway_name, "gatewayNamespace": info.gateway_namespace},
+        "platform": {
+            "namespace": env.namespace,
+            "releaseName": info.release,
+            "openaiBaseUrl": info.openai_base_url,
+            **({"defaultLlmModel": info.default_llm_model} if info.default_llm_model else {}),
+            **({"otlp": True} if platform_otlp_relay(info) else {}),
+        },
+        "security": _np_values(info),
+    }
+    # An app's egress is always locked to the gateway, on any platform profile.
+    overlay["security"].setdefault("networkPolicies", {})["enabled"] = True
+    _apply_http_apis(overlay, info)
+    load_host_aliases(env, info, runner=runner)
+    _apply_host_aliases(overlay, info)
+    if info.image_pull_secrets:
+        overlay["global"] = {"imagePullSecrets": info.image_pull_secrets}
+    _helm_upgrade_agent(
+        env=env,
+        release=release,
+        overlay=overlay,
+        agent_chart=agent_chart,
+        platform_chart=platform_chart,
+        platform_release=info.release,
+        as_default=False,
+        runner=runner,
+        agent_namespace=agent_ns,
+    )
+    return {"release": release, "runtime": "app", "image": image_ref}
+
+
 def _merge_values_files(paths: list[Path]) -> dict[str, Any]:
     merged: dict[str, Any] = {}
     for path in paths:
@@ -1517,8 +1629,9 @@ _VALUES_FILE_KEYS = {
     "max_tokens": ("--max-tokens", "workload.intent.maxTokens"),
     "runtime": ("--runtime", "runtime"),
     "a2a_framework": ("--a2a-framework", "image"),
+    "port": ("--port", "app.port"),
 }
-_FLAG_DEFAULTS = {"runtime": "aegra", "a2a_framework": "pydantic-ai", "max_tokens": 0}
+_FLAG_DEFAULTS = {"runtime": "aegra", "a2a_framework": "pydantic-ai", "max_tokens": 0, "port": 0}
 
 
 def values_file_conflicts(args: argparse.Namespace) -> list[str]:
@@ -1565,8 +1678,10 @@ def deploy_from_values(
     file_values["image"] = image
     logger.info("deploy -f %s graph_id=%s image=%s:%s", values_path, graph_id, repo, tag)
     info = discover_platform(env, runner=runner)
-    stateless = egress_only or info.profile == PERIMETER
-    if stateless and str(file_values.get("runtime") or "aegra").strip().lower() == "aegra":
+    file_runtime = str(file_values.get("runtime") or "aegra").strip().lower()
+    # H1: an app has no sidecar and no database; its egress is locked by its own NetworkPolicy.
+    stateless = (egress_only or info.profile == PERIMETER) and file_runtime != "app"
+    if stateless and file_runtime == "aegra":
         raise RuntimeError(
             PERIMETER_NO_AEGRA if info.profile == PERIMETER else
             "--egress-only runs the agent behind the stateless sidecar; set runtime: a2a or opencode "
@@ -1620,6 +1735,10 @@ def deploy_from_values(
     )
     if stateless:
         _apply_stateless_wrap(overlay, info)
+    if file_runtime == "app":
+        overlay.setdefault("security", {}).setdefault("networkPolicies", {})["enabled"] = True
+        if platform_otlp_relay(info):
+            overlay.setdefault("platform", {})["otlp"] = True
     _apply_http_apis(overlay, info)
     load_host_aliases(env, info, runner=runner)
     _apply_host_aliases(overlay, info)
@@ -2075,8 +2194,10 @@ def main(argv: Optional[list[str]] = None, runner: Optional[RunFn] = None) -> in
             default="",
             help="MCP backend prefixes the agent may bind (Mode B), e.g. postgres,sandbox",
         )
-        p.add_argument("--runtime", default="aegra", choices=["aegra", "a2a", "opencode"],
-                       help="agent runtime: aegra (LangGraph / Deep Agents), a2a (any A2A server), opencode")
+        p.add_argument("--runtime", default="aegra", choices=list(RUNTIMES),
+                       help="agent runtime: aegra (LangGraph / Deep Agents), a2a (any A2A server), opencode, "
+                            "or app (any container that calls an LLM; builds your Dockerfile, needs --port)")
+        p.add_argument("--port", type=int, default=0, help="--runtime app: the port your app serves HTTP on")
         p.add_argument("--a2a-framework", default="pydantic-ai", choices=["pydantic-ai", "crewai"],
                        help="base image for a deploy-first --runtime a2a project")
         p.add_argument(
@@ -2251,6 +2372,7 @@ def main(argv: Optional[list[str]] = None, runner: Optional[RunFn] = None) -> in
                 runtime=getattr(args, "runtime", "aegra") or "aegra",
                 a2a_framework=getattr(args, "a2a_framework", "pydantic-ai") or "pydantic-ai",
                 egress_only=bool(getattr(args, "egress_only", False)),
+                app_port=int(getattr(args, "port", 0) or 0),
             )
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)

@@ -3,6 +3,7 @@
 {{- $fullname := include "zelkor-agent.fullname" . }}
 {{- $pns := include "zelkor-agent.platformNamespace" . }}
 {{- $cross := eq (include "zelkor-agent.crossNamespace" .) "true" }}
+{{- $isApp := eq (include "zelkor-agent.runtime" .) "app" }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -53,6 +54,8 @@ spec:
         - protocol: TCP
           port: 10080
     {{- /* No direct NeMo: models only via the AI Gateway with the consumer key. */}}
+    {{- if not $isApp }}
+    {{- /* H1: an app exports traces only through the OTLP relay on the gateway, never to Langfuse. */}}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -63,6 +66,7 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
+    {{- end }}
     {{- $ds := include "zelkor-agent.datastores" . }}
     {{- if ne $ds "none" }}
     - to:
@@ -159,5 +163,5 @@ spec:
         {{- end }}
       ports:
         - protocol: TCP
-          port: 8000
+          port: {{ if $isApp }}{{ int .Values.app.port }}{{ else }}8000{{ end }}
 {{- end }}

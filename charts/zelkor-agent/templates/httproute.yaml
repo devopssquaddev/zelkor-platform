@@ -2,7 +2,36 @@
 {{- $intent := .Values.workload.intent | default dict }}
 {{- $timeout := $intent.timeout | default "" | toString | trim }}
 {{- $gatewayName := include "zelkor-agent.sharedRouteGatewayName" . }}
-{{- if and $sr.enabled $sr.host $gatewayName }}
+{{- $isApp := eq (include "zelkor-agent.runtime" .) "app" }}
+{{- $appHost := (((.Values.app).httpRoute).hostname | default "") | toString | trim }}
+{{- if $isApp }}
+{{- /* H1: an app is ClusterIP only unless app.httpRoute.hostname opts it in (whole host, no graph id). */}}
+{{- if $appHost }}
+{{- if not $gatewayName }}
+{{- fail "app.httpRoute.hostname needs sharedRoute.gatewayName or platform.releaseName (the Gateway to attach to)" }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "zelkor-agent.fullname" . }}-route
+  labels:
+    {{- include "zelkor-agent.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ $gatewayName | quote }}
+      namespace: {{ $sr.gatewayNamespace | default .Release.Namespace | quote }}
+  hostnames:
+    - {{ $appHost | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: {{ include "zelkor-agent.fullname" . }}
+          port: 8000
+{{- end }}
+{{- else if and $sr.enabled $sr.host $gatewayName }}
 {{- $graphIds := .Values.graphIds | default list }}
 {{- if and (not $graphIds) .Values.graphId }}
 {{- $graphIds = list .Values.graphId }}

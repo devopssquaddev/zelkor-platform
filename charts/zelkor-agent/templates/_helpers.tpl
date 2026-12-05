@@ -107,7 +107,7 @@ agent's egress policy opens exactly these, and the platform's Aegra egress skips
 */}}
 {{- define "zelkor-agent.datastores" -}}
 {{- $rt := (.Values.runtime | default "aegra") | toString | trim | lower -}}
-{{- if ((.Values.sidecar).stateless | default false) -}}none
+{{- if or ((.Values.sidecar).stateless | default false) (eq $rt "app") -}}none
 {{- else if eq $rt "aegra" -}}postgres-valkey
 {{- else -}}postgres
 {{- end -}}
@@ -249,6 +249,21 @@ OTEL env. Explicit platform.langfuse* wins over envFrom of {release}-langfuse-ot
 {{- define "zelkor-agent.validateRuntimeShape" -}}
 {{- $stateless := ((.Values.sidecar).stateless | default false) -}}
 {{- $runtime := (.Values.runtime | default "aegra") | toString | lower -}}
+{{- if eq $runtime "app" -}}
+{{- if $stateless -}}
+{{- fail "sidecar.stateless does not apply to runtime: app (an app runs without a sidecar)" -}}
+{{- end -}}
+{{- $port := int ((.Values.app).port | default 0) -}}
+{{- if or (lt $port 1) (gt $port 65535) -}}
+{{- fail "runtime: app needs app.port (the port the app serves HTTP on, 1-65535)" -}}
+{{- end -}}
+{{- if eq ((.Values.image).repository | default "") "ghcr.io/devopssquaddev/zelkor-aegra" -}}
+{{- fail "runtime: app needs image.repository (your app image, not zelkor-aegra)" -}}
+{{- end -}}
+{{- if not (include "zelkor-agent.openaiBaseUrl" .) -}}
+{{- fail "runtime: app needs platform.releaseName (or platform.openaiBaseUrl) for its AI Gateway URL" -}}
+{{- end -}}
+{{- else -}}
 {{- if and $stateless (eq $runtime "aegra") -}}
 {{- fail "sidecar.stateless needs a sidecar runtime (runtime: a2a or opencode): Aegra always needs a database" -}}
 {{- end -}}
@@ -259,6 +274,20 @@ OTEL env. Explicit platform.langfuse* wins over envFrom of {release}-langfuse-ot
 {{- if and (not $stateless) (eq ((($contract).data).PROFILE | default "") "perimeter") -}}
 {{- fail "the platform runs profile=perimeter (no database): set sidecar.stateless=true with runtime a2a or opencode (zelkor deploy does this)" -}}
 {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/* H1: probes for runtime: app on app.port. app.healthPath set → HTTP GET; empty → TCP connect. */}}
+{{- define "zelkor-agent.appProbes" -}}
+{{- $port := int .Values.app.port -}}
+{{- $path := (.Values.app.healthPath | default "") | toString | trim -}}
+{{- $check := ternary (dict "httpGet" (dict "path" $path "port" $port)) (dict "tcpSocket" (dict "port" $port)) (ne $path "") -}}
+startupProbe:
+  {{- toYaml (merge (dict "periodSeconds" 5 "timeoutSeconds" 5 "failureThreshold" 24) $check) | nindent 2 }}
+livenessProbe:
+  {{- toYaml (merge (dict "periodSeconds" 10 "timeoutSeconds" 5 "failureThreshold" 3) $check) | nindent 2 }}
+readinessProbe:
+  {{- toYaml (merge (dict "periodSeconds" 5 "timeoutSeconds" 3 "failureThreshold" 3) $check) | nindent 2 }}
 {{- end }}
 
 {{- define "zelkor-agent.tenantJwksConfigMapName" -}}
@@ -356,12 +385,13 @@ readinessProbe:
 {{- end }}
 
 {{/*
-CE-14 runtime: aegra (in-process, unchanged) | a2a | opencode (behind zelkor-sidecar).
+CE-14 runtime: aegra (in-process, unchanged) | a2a | opencode (behind zelkor-sidecar) |
+app (H1: a plain LLM-calling container, no sidecar, no datastores).
 */}}
 {{- define "zelkor-agent.runtime" -}}
 {{- $rt := (.Values.runtime | default "aegra") | toString | trim | lower -}}
-{{- if not (has $rt (list "aegra" "a2a" "opencode")) -}}
-{{- fail (printf "runtime must be aegra, a2a or opencode (got %q)" $rt) -}}
+{{- if not (has $rt (list "aegra" "a2a" "opencode" "app")) -}}
+{{- fail (printf "runtime must be aegra, a2a, opencode or app (got %q)" $rt) -}}
 {{- end -}}
 {{- $rt -}}
 {{- end }}
