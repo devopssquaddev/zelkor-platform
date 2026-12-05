@@ -1,6 +1,6 @@
 ---
 title: POST /runs/wait returns 422 assistant_id
-description: POST /runs/wait returns 422 assistant_id Field required.
+description: Cause and fix.
 type: kb
 sidebar_group: KB
 sidebar_order: 21

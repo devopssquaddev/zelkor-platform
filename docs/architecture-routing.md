@@ -1,6 +1,6 @@
 ---
 title: Envoy Graph Routing
-description: How Envoy routes incoming Agent Protocol calls to the correct agent deployment.
+description: How Envoy routes Agent Protocol calls to each agent.
 type: explanation
 sidebar_group: Architecture
 sidebar_order: 20

@@ -1,6 +1,6 @@
 ---
-title: Run an AI App That Is Not an Agent
-description: Any container that calls an LLM runs under gVisor, with no provider key and egress locked to the gateway.
+title: Run a Plain AI App
+description: Any container that calls an LLM, sandboxed.
 type: how-to
 sidebar_group: Agents
 sidebar_order: 33
@@ -8,7 +8,7 @@ audience: both
 edition: ce
 ---
 
-# Run an AI App That Is Not an Agent
+# Run a Plain AI App
 
 *What you get: a plain web app or service that calls an LLM (FastAPI, Next.js, an internal tool, an off-the-shelf server) runs on Zelkor without changes. It runs under gVisor, holds no provider key, and can reach only the AI gateway and the APIs you declared.*
 
