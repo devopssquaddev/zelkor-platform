@@ -4,6 +4,7 @@
 {{- $intercept := eq (include "zelkor-platform.nemoInterceptEnabled" .) "true" -}}
 {{- $legacyNemoPrefix := and .Values.guardrails.nemo.enabled .Values.guardrails.nemo.aiGatewayRoute.enabled -}}
 {{- $matches := include "zelkor-platform.aiGatewayProviderMatches" . | fromJsonArray -}}
+{{- $virtual := include "zelkor-platform.aiGatewayVirtualModels" . | fromJsonArray -}}
 {{- if and .Values.aiGateway.enabled (gt (len $hostnames) 0) $hasProviders }}
 apiVersion: aigateway.envoyproxy.io/v1beta1
 kind: AIGatewayRoute
@@ -37,6 +38,15 @@ spec:
       backendRefs:
         - name: {{ include "zelkor-platform.fullname" $ }}-backend-nemo
     {{- end }}
+    {{- range $virtual }}
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: {{ .name | quote }}
+      backendRefs:
+        - name: {{ include "zelkor-platform.fullname" $ }}-backend-nemo
+    {{- end }}
     {{- /* Default intercept: all other /v1 chat traffic -> NeMo (fail-closed). */}}
     - backendRefs:
         - name: {{ include "zelkor-platform.fullname" . }}-backend-nemo
@@ -58,6 +68,15 @@ spec:
               value: {{ .model | quote }}
       backendRefs:
         - name: {{ .backend }}
+    {{- end }}
+    {{- range $virtual }}
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: {{ .name | quote }}
+      backendRefs:
+        {{- include "zelkor-platform.virtualModelBackendRefs" . | nindent 8 }}
     {{- end }}
     {{- range $matches }}
     - matches:
@@ -95,6 +114,19 @@ spec:
   llmRequestCosts:
     {{- include "zelkor-platform.llmRequestCosts" . | nindent 4 }}
   rules:
+    {{- /* Virtual models first: same header count as the regex rules below, so rule order decides. */}}
+    {{- range $virtual }}
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-zelkor-guardrails-bypass
+              value: "1"
+            - type: Exact
+              name: x-ai-eg-model
+              value: {{ .name | quote }}
+      backendRefs:
+        {{- include "zelkor-platform.virtualModelBackendRefs" . | nindent 8 }}
+    {{- end }}
     {{- /* NeMo upstream: bypass + model regex (two headers). The unknown-model HTTPRoute matches bypass alone so it stays less specific. Never add x-ai-eg-model ".+" on that route or here: equal header counts tie, and the older route wins across upgrades. */}}
     {{- range $matches }}
     - matches:

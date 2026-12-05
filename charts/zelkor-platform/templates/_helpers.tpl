@@ -1594,6 +1594,8 @@ Regex matches alone are not listed; completions then 500 with an empty body.
 {{- define "zelkor-platform.aiGatewayExactModelMatches" -}}
 {{- $matches := include "zelkor-platform.aiGatewayProviderMatches" . | fromJsonArray -}}
 {{- $seen := dict -}}
+{{- /* A virtual model name (also usable as defaultModel) has its own rule, never a provider one. */ -}}
+{{- range (.Values.aiGateway.virtualModels | default list) }}{{ $_ := set $seen ((.name | default "") | toString | trim) true }}{{ end -}}
 {{- $out := list -}}
 {{- $candidates := list -}}
 {{- $dm := (.Values.aiGateway.defaultModel | default "") | toString | trim -}}
@@ -1630,6 +1632,66 @@ Regex matches alone are not listed; completions then 500 with an empty body.
 {{- end -}}
 {{- end -}}
 {{- $out | toJson -}}
+{{- end }}
+
+{{/*
+G4a: workspace.models.virtualModels -> JSON [{name, backends: [{backend, model}]}].
+Each model id resolves to its provider backend like a direct call; list order = fallback order.
+*/}}
+{{- define "zelkor-platform.aiGatewayVirtualModels" -}}
+{{- $matches := include "zelkor-platform.aiGatewayProviderMatches" . | fromJsonArray -}}
+{{- /* Names a provider already lists (defaultModel may name a virtual model on purpose). */ -}}
+{{- $taken := dict -}}
+{{- $derived := include "zelkor-platform.aiGatewayDerivedDefaultModel" . | toString | trim -}}
+{{- if $derived }}{{ $_ := set $taken $derived true }}{{ end -}}
+{{- range $key, $prov := (.Values.aiGateway.providers | default dict) -}}
+{{- if kindIs "map" $prov -}}
+{{- range ($prov.models | default list) }}{{ $_ := set $taken (. | toString | trim) true }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- $out := list -}}
+{{- range $i, $vm := (.Values.aiGateway.virtualModels | default list) -}}
+{{- $name := ($vm.name | default "") | toString | trim -}}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$" $name) -}}
+{{- fail (printf "workspace.models.virtualModels[%d].name %q: use letters, digits and . _ : / - (max 128)" $i $name) -}}
+{{- end -}}
+{{- if index $taken $name -}}
+{{- fail (printf "workspace.models.virtualModels[%d].name %q is already a model id on this gateway" $i $name) -}}
+{{- end -}}
+{{- $_ := set $taken $name true -}}
+{{- $models := $vm.models | default list -}}
+{{- if not $models -}}
+{{- fail (printf "workspace.models.virtualModels %q needs models: an ordered list of model ids (first = primary)" $name) -}}
+{{- end -}}
+{{- $backends := list -}}
+{{- range $models -}}
+{{- $model := . | toString | trim -}}
+{{- $backend := "" -}}
+{{- range $matches -}}
+{{- if and (eq $backend "") (regexMatch .match $model) -}}
+{{- $backend = .backend -}}
+{{- end -}}
+{{- end -}}
+{{- if not $backend -}}
+{{- fail (printf "workspace.models.virtualModels %q: model %q matches no enabled provider" $name $model) -}}
+{{- end -}}
+{{- $backends = append $backends (dict "backend" $backend "model" $model) -}}
+{{- end -}}
+{{- $out = append $out (dict "name" $name "backends" $backends) -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end }}
+
+{{/*
+backendRefs for one virtual model: priority = list position; the backend gets the real model id.
+Fallback to the next priority is the retry on the AI gateway BackendTrafficPolicy.
+*/}}
+{{- define "zelkor-platform.virtualModelBackendRefs" -}}
+{{- range $i, $b := .backends }}
+- name: {{ $b.backend }}
+  modelNameOverride: {{ $b.model | quote }}
+  priority: {{ $i }}
+{{- end }}
 {{- end }}
 
 {{- define "zelkor-platform.aiGatewayDefaultBackend" -}}

@@ -5,8 +5,14 @@
 {{- $rl := (.Values.aiGateway.rateLimit | default dict) -}}
 {{- $enabled := $rl.enabled | default false -}}
 {{- $rpm := $rl.requestsPerMinute | int -}}
-{{- if and $enabled .Values.aiGateway.enabled (gt (len $hostnames) 0) $hasProviders }}
-{{- if lt $rpm 1 -}}
+{{- /* G4a: one policy per route (a second BackendTrafficPolicy on the same HTTPRoute is Conflicted), so fallback retry lives here. */}}
+{{- $virtual := include "zelkor-platform.aiGatewayVirtualModels" . | fromJsonArray -}}
+{{- $maxBackends := 0 -}}
+{{- range $virtual }}{{ $maxBackends = max $maxBackends (len .backends) }}{{ end -}}
+{{- $fallback := gt (int $maxBackends) 1 -}}
+{{- $fb := (.Values.aiGateway.fallback | default dict) -}}
+{{- if and (or $enabled $fallback) .Values.aiGateway.enabled (gt (len $hostnames) 0) $hasProviders }}
+{{- if and $enabled (lt $rpm 1) -}}
 {{- fail "workspace.models.rateLimit.requestsPerMinute must be >= 1 when rateLimit.enabled is true" -}}
 {{- end }}
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -24,6 +30,28 @@ spec:
       {{- /* With intercept only NeMo -> provider calls are counted; they all use the NeMo route. */}}
       name: {{ include "zelkor-platform.fullname" . }}-{{ ternary "aigateway-nemo-route" "aigateway-route" $intercept }}
   mergeType: StrategicMerge
+  {{- if $fallback }}
+  {{- $perTry := ($fb.perTryTimeout | default "") | toString -}}
+  {{- if and $perTry (not (regexMatch "^[1-9][0-9]{0,4}(ms|s|m)$" $perTry)) -}}
+  {{- fail (printf "workspace.models.fallback.perTryTimeout %q: use a positive duration like 30s" $perTry) -}}
+  {{- end }}
+  # G4a: on a failed attempt, try the next priority of a virtual model (one attempt per priority).
+  # A direct model id has one backend, so it is retried there; extra retries cycle the priorities again.
+  retry:
+    numRetries: {{ sub $maxBackends 1 }}
+    numAttemptsPerPriority: 1
+    retryOn:
+      triggers: [connect-failure, reset, gateway-error, retriable-status-codes]
+      httpStatusCodes:
+        {{- range ($fb.statusCodes | default (list 429 500 502 503 504)) }}
+        - {{ . | int }}
+        {{- end }}
+    {{- if $perTry }}
+    perRetry:
+      timeout: {{ $perTry }}
+    {{- end }}
+  {{- end }}
+  {{- if $enabled }}
   rateLimit:
     type: Global
     global:
@@ -43,4 +71,5 @@ spec:
           limit:
             requests: {{ $rpm }}
             unit: Minute
+  {{- end }}
 {{- end }}
