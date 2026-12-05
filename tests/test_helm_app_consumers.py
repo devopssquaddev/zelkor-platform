@@ -41,3 +41,16 @@ def test_every_gateway_route_trusts_the_consumer_secret():
 def test_invalid_app_consumer_names_fail(name):
     out = _helm(*OLLAMA, "--set", f"workspace.models.appConsumers={{{name}}}", check=False)
     assert out.startswith("Error") and "appConsumers" in out, out[:300]
+
+
+def test_llm_access_log_names_the_calling_consumer():
+    """The gateway sets x-zelkor-caller from the key (apiKeyAuth.forwardClientIDHeader, sanitized),
+    so the /v1 log can attribute spend to agents vs each app without logging the key."""
+    from tests import test_profile_perimeter as perim
+
+    docs = perim._docs(perim._helm("-f", str(perim.LOCAL_PERIMETER), *perim.PROVIDER).stdout)
+    ep = perim._named(docs, "EnvoyProxy", "envoy-proxy-config")
+    (llm,) = [s["format"]["json"] for s in ep["spec"]["telemetry"]["accessLog"]["settings"]
+              if s.get("format", {}).get("json", {}).get("event") == "llm_access"]
+    assert llm["caller"] == "%REQ(X-ZELKOR-CALLER)%"
+    assert not any("AUTHORIZATION" in str(v).upper() for v in llm.values())
