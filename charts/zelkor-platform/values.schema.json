@@ -882,6 +882,55 @@
               },
               "additionalProperties": false
             },
+            "virtualModels": {
+              "type": "array",
+              "description": "G4a: model names that map to ordered model ids; the gateway falls back to the next id on 429/5xx/connect failure.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Model name agents send (model: <name>).",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
+                  },
+                  "models": {
+                    "type": "array",
+                    "description": "Model ids in fallback order; each must match an enabled provider.",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "name",
+                  "models"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "fallback": {
+              "type": "object",
+              "description": "G4a: when a virtual model tries its next model id.",
+              "properties": {
+                "statusCodes": {
+                  "type": "array",
+                  "description": "Upstream status codes that trigger fallback.",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 400,
+                    "maximum": 599
+                  }
+                },
+                "perTryTimeout": {
+                  "type": "string",
+                  "description": "Per-attempt cap (e.g. 60s); empty = none. A cap also cuts long generations.",
+                  "pattern": "^$|^[1-9][0-9]{0,4}(ms|s|m)$"
+                }
+              },
+              "additionalProperties": false
+            },
             "providers": {
               "type": "object",
               "description": "Values under workspace.models.providers.",

@@ -194,6 +194,27 @@ workspace:
 
 Apply via a values overlay file or `--set-file`. Each item requires `name`, `host`, `prefix`, `modelMatch`, and `apiKey` for the chart to render auth. Calls use `model` ids that match `modelMatch` (for example `groq/llama-3.3-70b-versatile`).
 
+## Fall back to another model
+
+A virtual model is a name agents send as `model`. It maps to an ordered list of model ids. The gateway calls the first one. If that call fails, it calls the next one. A call fails on HTTP 429, a 5xx response, or a connection failure. Agents keep one model name while you change providers behind it.
+
+```yaml
+workspace:
+  models:
+    virtualModels:
+      - name: team-default
+        models: [gpt-4.1-mini, claude-sonnet-4-5]
+```
+
+Each id must match an enabled provider, as it would in a direct call. The gateway translates the request for each provider. A name must not repeat an id a provider already lists. `defaultModel` may name a virtual model.
+
+| Field | Default | Meaning |
+| :--- | :--- | :--- |
+| `fallback.statusCodes` | `[429, 500, 502, 503, 504]` | Upstream codes that move to the next id |
+| `fallback.perTryTimeout` | empty (none) | Per-attempt limit, such as `60s`. A slow backend then fails over, but a generation that takes longer is cut off too |
+
+Once any virtual model has two or more ids, a failed direct call is also retried on its own backend, as many times as the longest list has fallbacks. The gateway's own 429 from the cap below is never retried.
+
 ## Cap runaway completions
 
 Community Edition caps **all** `/v1` calls on the shared AI Gateway at **50 requests per minute** (`workspace.models.rateLimit`). A looping agent gets HTTP **429**; the provider is not called. This is a request count, not a dollar budget.
