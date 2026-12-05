@@ -1,7 +1,7 @@
 {{- /*
 CE-15a-4: secretless HTTP APIs. Validates workspace.tools.httpApis and stores the normalized list
-as JSON in .Values.__httpApis: [{name, host, port, ip, tls, caConfigMap, serverName, prefix,
-credential:{secretRef, header}, rules:[{name, action, cel}]}]. Rules become first-match SecurityPolicy authorization CEL on the
+as JSON in .Values.__httpApis: [{name, host, port, ip, tls, caConfigMap, serverName, idleTimeout,
+prefix, credential:{secretRef, header}, rules:[{name, action, cel}]}]. Rules become first-match SecurityPolicy authorization CEL on the
 agent-visible path; no match = Deny.
 */}}
 {{- define "zelkor-platform.compile.httpApis" -}}
@@ -17,8 +17,8 @@ agent-visible path; no match = Deny.
 {{- $at := printf "workspace.tools.httpApis[%d]" $idx -}}
 {{- if not (kindIs "map" $item) -}}{{- fail (printf "%s must be an object" $at) -}}{{- end -}}
 {{- range $k, $_ := $item -}}
-{{- if not (has $k (list "name" "url" "credential" "rules" "tls")) -}}
-{{- fail (printf "%s: unknown key %q (allowed: name, url, credential, rules, tls)" $at $k) -}}
+{{- if not (has $k (list "name" "url" "credential" "rules" "tls" "idleTimeout")) -}}
+{{- fail (printf "%s: unknown key %q (allowed: name, url, credential, rules, tls, idleTimeout)" $at $k) -}}
 {{- end -}}
 {{- end -}}
 {{- $name := $item.name | default "" | toString | trim -}}
@@ -55,6 +55,11 @@ agent-visible path; no match = Deny.
 {{- end -}}
 {{- if and $tls $isIP (not $serverName) -}}
 {{- fail (printf "%s: an https url with an IP needs tls.serverName (a DNS name in the server certificate, e.g. kubernetes)" $at) -}}
+{{- end -}}
+{{- /* G6: no cap on a whole response (watch, logs -f, SSE); only a stream idle this long is cut. */ -}}
+{{- $idle := $item.idleTimeout | default "1h" | toString | trim -}}
+{{- if not (regexMatch "^[1-9][0-9]{0,4}(s|m|h)$" $idle) -}}
+{{- fail (printf "%s.idleTimeout %q must be a positive duration in s, m or h (e.g. 10m, 1h)" $at $idle) -}}
 {{- end -}}
 {{- $cred := dict -}}
 {{- if $item.credential -}}
@@ -107,7 +112,7 @@ agent-visible path; no match = Deny.
 {{- fail (printf "%s.rules needs at least one Allow rule (no match = 403)" $at) -}}
 {{- end -}}
 {{- $out = append $out (dict "name" $name "host" $u.hostname "port" $port "ip" $isIP "tls" $tls
-      "caConfigMap" $caCm "serverName" ($serverName | default $u.hostname)
+      "caConfigMap" $caCm "serverName" ($serverName | default $u.hostname) "idleTimeout" $idle
       "prefix" ($u.path | default "" | trimSuffix "/") "credential" $cred "rules" $rules) -}}
 {{- end -}}
 {{- $_ := set $root.Values "__httpApis" ($out | toJson) -}}
