@@ -1,8 +1,13 @@
-{{- $graphId := include "zelkor-agent.primaryGraphId" . }}
+{{- $runtime := include "zelkor-agent.runtime" . }}
+{{- $isApp := eq $runtime "app" }}
+{{- $graphId := "" }}
+{{- if not $isApp }}
+{{- $graphId = include "zelkor-agent.primaryGraphId" . }}
+{{- end }}
 {{- $intent := .Values.workload.intent | default dict }}
 {{- $stateless := ((.Values.sidecar).stateless | default false) }}
 {{- include "zelkor-agent.validateRuntimeShape" . }}
-{{- if not $stateless }}
+{{- if not (or $stateless $isApp) }}
 {{- include "zelkor-agent.validateDatastoreAttach" . }}
 {{- end }}
 {{- $dbUrl := ((.Values.platform).databaseUrl | default "") | toString | trim }}
@@ -12,7 +17,6 @@
 {{- $dsSecret := include "zelkor-agent.aegraDatastoreSecretName" . | trim }}
 {{- $jwtCm := include "zelkor-agent.tenantJwtConfigMapName" . | trim }}
 {{- $otelSecret := include "zelkor-agent.langfuseOtelSecretName" . | trim }}
-{{- $runtime := include "zelkor-agent.runtime" . }}
 {{- $useEnvFrom := or (and $otelSecret (not .Values.platform.langfuseBaseUrl)) (and $dsSecret (not $dbUrl)) (and $jwtCm (not $authIssuer)) }}
 apiVersion: v1
 kind: Service
@@ -24,7 +28,7 @@ spec:
   type: ClusterIP
   ports:
     - port: 8000
-      targetPort: 8000
+      targetPort: {{ if $isApp }}{{ int .Values.app.port }}{{ else }}8000{{ end }}
       name: http
   selector:
     {{- include "zelkor-agent.selectorLabels" . | nindent 4 }}
@@ -54,6 +58,9 @@ spec:
         {{- include "zelkor-agent.selectorLabels" . | nindent 8 }}
         zelkor.io/workload-type: agent
         zelkor.io/datastores: {{ include "zelkor-agent.datastores" . }}
+        {{- if $isApp }}
+        zelkor.io/runtime: app
+        {{- end }}
         {{- with (include "zelkor-agent.platformReleaseName" .) }}
         zelkor.io/platform-release: {{ . | quote }}
         {{- end }}
@@ -78,7 +85,8 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- $runtimeClass := (.Values.runtimeClassName | default "") | toString | trim }}
+      {{- /* H1: an app always gets gVisor unless the operator names another RuntimeClass. */}}
+      {{- $runtimeClass := (.Values.runtimeClassName | default (ternary "gvisor" "" $isApp)) | toString | trim }}
       {{- if $runtimeClass }}
       runtimeClassName: {{ $runtimeClass | quote }}
       {{- end }}
@@ -207,6 +215,61 @@ spec:
       volumes:
         {{ $authVol | nindent 8 }}
       {{- end }}
+      {{- else if $isApp }}
+      {{- /* H1 runtime: app. One container, no sidecar, no datastores, no MCP: the app reaches only the
+           AI Gateway (consumer key), the HTTP-API relays and the OTLP relay. */}}
+      containers:
+        - name: app
+          image: {{ include "zelkor-agent.image" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | default .Values.global.imagePullPolicy | default "IfNotPresent" }}
+          ports:
+            - containerPort: {{ int .Values.app.port }}
+              name: http
+          env:
+            - name: HOME
+              value: "/tmp"
+            - name: OPENAI_BASE_URL
+              value: {{ include "zelkor-agent.openaiBaseUrl" . | quote }}
+            {{- include "zelkor-agent.consumerKeyEnv" (dict "root" . "name" "OPENAI_API_KEY") | nindent 12 }}
+            {{- if .Values.platform.defaultLlmModel }}
+            - name: DEFAULT_LLM_MODEL
+              value: {{ .Values.platform.defaultLlmModel | quote }}
+            {{- end }}
+            {{- if .Values.platform.otlp }}
+            {{- $rel := include "zelkor-agent.platformReleaseName" . | required "platform.otlp needs platform.releaseName (the platform release that renders the OTLP relay)" }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ printf "http://%s" (include "zelkor-agent.clusterHost" (dict "root" . "name" (printf "%s-otlp" $rel))) | quote }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              value: "authorization=Bearer $(OPENAI_API_KEY)"
+            {{- end }}
+            {{- if .Values.platform.httpApis }}
+            {{- /* CE-15a-4 relays, called directly: the app sends its consumer key as a Bearer token;
+                 the gateway swaps in the API credential, which never enters the pod. */}}
+            {{- $rel := include "zelkor-agent.platformReleaseName" . | required "platform.httpApis needs platform.releaseName (the platform release that renders the API relays)" }}
+            {{- range .Values.platform.httpApis }}
+            - name: {{ printf "ZELKOR_API_%s_URL" (. | upper | replace "-" "_") | quote }}
+              value: {{ printf "http://%s" (include "zelkor-agent.clusterHost" (dict "root" $ "name" (printf "%s-api-%s" $rel .))) | quote }}
+            {{- end }}
+            {{- end }}
+            {{- range .Values.extraEnv }}
+            - name: {{ .name | quote }}
+              value: {{ .value | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: app-tmp
+              mountPath: /tmp
+          {{- include "zelkor-agent.appProbes" . | nindent 10 }}
+          {{- include "zelkor-agent.restrictedSecurityContext" . | nindent 10 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      automountServiceAccountToken: false
+      # No *_SERVICE_HOST / *_PORT env: the app learns no datastore addresses from Kubernetes.
+      enableServiceLinks: false
+      volumes:
+        - name: app-tmp
+          emptyDir: {}
       {{- else }}
       {{- $sc := .Values.sidecar | default dict }}
       {{- $authVolMount := include "zelkor-agent.tenantAuthVolumeMount" . | trim }}

@@ -1,6 +1,6 @@
 ---
 title: "AI Gateway: Vertex gemini-* returns 500 unknown backend"
-description: Vertex model routing; cause and fix.
+description: Cause and fix.
 type: kb
 sidebar_group: KB
 sidebar_order: 10
