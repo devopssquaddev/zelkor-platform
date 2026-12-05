@@ -8,6 +8,11 @@ verified JWT replaces whatever the runtime sent, ``tools/list`` is filtered and
 ``tools/call`` outside the agent's tool scope is refused before upstream, model-supplied
 ``tenant_id`` is stripped, every call becomes a TOOL span (+ CE-13 sandbox stamp) and an
 ``agent_step`` log with a 30 s wait beat. No active run → every request is refused.
+
+App mode (H2, ``ZELKOR_SIDECAR_MODE=app``, ``runtime: app``): ``/v1/*`` and ``/api/{name}/*``
+without a run. Each request gets its own context (app id, tenant from release values) and one
+trace span, so concurrent requests never wait; the per-app consumer key never enters the app
+container. No MCP and no ``/run/active`` routes.
 """
 from __future__ import annotations
 
@@ -52,6 +57,9 @@ class EgressConfig:
     tool_allow_all: bool = False
     timeout_s: float = 600.0
     http_apis: Dict[str, str] = field(default_factory=dict)
+    app_mode: bool = False
+    app_id: str = ""
+    app_tenant: str = ""
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -66,6 +74,9 @@ class EgressConfig:
             tool_prefixes=prefixes,
             tool_allow_all=_truthy(os.getenv("ZELKOR_TOOL_ALLOW_ALL", "false")),
             http_apis=parse_http_apis(os.getenv("ZELKOR_API_UPSTREAMS", "")),
+            app_mode=os.getenv("ZELKOR_SIDECAR_MODE", "").strip().lower() == "app",
+            app_id=os.getenv("ZELKOR_APP_ID", "").strip(),
+            app_tenant=os.getenv("ZELKOR_APP_TENANT", "").strip(),
         )
 
 
@@ -294,6 +305,15 @@ class Egress:
         # Runtime MCP session id -> {run, upstream, init}. The gateway binds a session to the
         # bearer that opened it, while runtimes such as OpenCode keep one session across runs.
         self._sessions: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+
+    def _context(self) -> Optional[RunContext]:
+        """The identity a proxied call runs under: the active run, or (app mode) a fresh
+        per-request context, so app requests are concurrent and never need a run."""
+        if not self.cfg.app_mode:
+            return self.slot.active
+        return RunContext(tenant_id=self.cfg.app_tenant or self.cfg.app_id, bearer="",
+                          graph_id=self.cfg.app_id, thread_id="", run_id=f"req-{uuid.uuid4().hex[:12]}",
+                          runtime="app", standalone=True)
 
     async def client(self):
         if self._http is None:
@@ -552,7 +572,7 @@ class Egress:
     async def llm(self, request):
         from starlette.responses import JSONResponse, Response, StreamingResponse
 
-        ctx = self.slot.active
+        ctx = self._context()
         if ctx is None:
             return JSONResponse({"error": "no active run"}, status_code=409)
         if not self.cfg.llm_upstream:
@@ -633,7 +653,7 @@ class Egress:
     async def api(self, request):
         from starlette.responses import JSONResponse, StreamingResponse
 
-        ctx = self.slot.active
+        ctx = self._context()
         if ctx is None:
             return JSONResponse({"error": "no active run"}, status_code=409)
         name = request.path_params["name"]
@@ -679,6 +699,12 @@ class Egress:
         from starlette.applications import Starlette
         from starlette.routing import Route
 
+        api_methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+        if self.cfg.app_mode:
+            return Starlette(routes=[
+                Route("/v1/{path:path}", self.llm, methods=["GET", "POST"]),
+                Route("/api/{name}/{path:path}", self.api, methods=api_methods),
+            ])
         return Starlette(routes=[
             Route("/run/active/v1/{path:path}", self.llm, methods=["GET", "POST"]),
             Route("/run/active/mcp", self.mcp, methods=["GET", "POST", "DELETE"]),

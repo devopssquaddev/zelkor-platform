@@ -38,6 +38,8 @@ class RunContext:
     events: "asyncio.Queue[Any]" = field(default_factory=asyncio.Queue)
     # Set when the run is over (done, error or timeout): in-flight egress calls of the run stop.
     ended: asyncio.Event = field(default_factory=asyncio.Event)
+    # H2 app mode: no run root; each proxied call is its own trace.
+    standalone: bool = False
 
     def emit(self, event: str, data: Dict[str, Any], key: str) -> None:
         """Side events from the egress proxy (tool start/end/wait)."""

@@ -1,4 +1,8 @@
-"""zelkor-sidecar entrypoint: :8000 (pod network) + 127.0.0.1:8001 (loopback only)."""
+"""zelkor-sidecar entrypoint: :8000 (pod network) + 127.0.0.1:8001 (loopback only).
+
+App mode (H2, ``ZELKOR_SIDECAR_MODE=app``): only the loopback egress plus a health server on
+``ZELKOR_SIDECAR_PORT``; no store, runtime bridge, Agent Protocol or tenant JWT.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -37,7 +41,52 @@ def build_store(store_mode: str | None = None):
     return PgStore(dsn, max_size=int(os.getenv("ZELKOR_SIDECAR_DB_POOL", "5")))
 
 
+def sidecar_mode() -> str:
+    return "app" if os.getenv("ZELKOR_SIDECAR_MODE", "").strip().lower() == "app" else "agent"
+
+
+def app_health(ready):
+    """Probes for app mode: /health and /live always 200, /ready follows the gateway upstreams."""
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    async def ok(_request):
+        return JSONResponse({"ok": True})
+
+    async def readiness(_request):
+        up = await ready()
+        return JSONResponse({"ok": up}, status_code=200 if up else 503)
+
+    return Starlette(routes=[Route("/health", ok), Route("/live", ok), Route("/ready", readiness)])
+
+
+async def serve_app_mode() -> None:
+    import uvicorn
+
+    from .egress import Egress, EgressConfig, UpstreamProbe
+    from .runs import RunSlot
+    from .tracing import Tracing
+
+    cfg = EgressConfig.from_env()
+    upstreams = UpstreamProbe(cfg)
+    egress = Egress(RunSlot(), Tracing.from_env(), cfg)
+    servers = [
+        uvicorn.Server(uvicorn.Config(app_health(upstreams.check), host="0.0.0.0",
+                                      port=int(os.getenv("ZELKOR_SIDECAR_PORT", "8002")),
+                                      log_config=None, access_log=False)),
+        uvicorn.Server(uvicorn.Config(egress.app(), host="127.0.0.1",
+                                      port=int(os.getenv("ZELKOR_EGRESS_PORT", "8001")),
+                                      log_config=None, access_log=False)),
+    ]
+    logger.info("listening", extra={"event": "startup", "kind": "app"})
+    await asyncio.gather(*(s.serve() for s in servers))
+
+
 async def serve() -> None:
+    if sidecar_mode() == "app":
+        await serve_app_mode()
+        return
     import uvicorn
 
     from .egress import Egress, EgressConfig, UpstreamProbe

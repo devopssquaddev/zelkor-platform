@@ -153,13 +153,16 @@ class Tracing:
     @contextmanager
     def child(self, ctx: Any, name: str, *, observation_type: str, kind: str = "CLIENT",
               attrs: Optional[Dict[str, Any]] = None) -> Iterator[Any]:
-        if not self._tracer or ctx.root_span is None or not ctx.root_span.is_recording():
+        standalone = getattr(ctx, "standalone", False) and ctx.root_span is None
+        if not self._tracer or not (standalone or (ctx.root_span is not None and ctx.root_span.is_recording())):
             yield _NoSpan()
             return
         from opentelemetry import trace
 
-        parent = trace.set_span_in_context(ctx.root_span)
+        parent = None if standalone else trace.set_span_in_context(ctx.root_span)
         span = self._tracer.start_span(name, context=parent, kind=getattr(trace.SpanKind, kind))
+        if standalone:  # H2: the app request is the whole trace; tag which app made it
+            span.set_attribute("langfuse.observation.metadata.app", str(getattr(ctx, "graph_id", "")))
         # Langfuse v4 (events) and OTLP backends read identity per span, not only from the root.
         for key, value in self._identity(ctx).items():
             span.set_attribute(key, value)
