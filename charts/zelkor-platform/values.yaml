@@ -182,6 +182,8 @@ workspace:
     rateLimit:
       enabled: true
       requestsPerMinute: 50
+      # Extra Envoy Gateway global rules on the AI gateway route, before the request cap.
+      extraRules: []
     # G4a: a name agents call (model: <name>) that maps to ordered model ids. The gateway
     # sends the first; on 429/5xx/connect failure it tries the next. Example:
     #   virtualModels: [{name: team-default, models: [gpt-4.1-mini, claude-sonnet-4-5]}]
@@ -190,6 +192,9 @@ workspace:
       statusCodes: [429, 500, 502, 503, 504]
       # Empty: no per-attempt cap (a cap also cuts long generations). Set e.g. 60s to fail over on a slow backend.
       perTryTimeout: ''
+    # Extra CEL request costs (e.g. USD per call from a price table). Each metadataKey is logged in
+    # llm_access and can weight rateLimit.extraRules. Zelkor Pro budgets set these.
+    requestCosts: []
     providers:
       openai:
         apiKey: ''

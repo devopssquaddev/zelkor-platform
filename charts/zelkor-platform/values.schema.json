@@ -878,6 +878,13 @@
                   ],
                   "description": "Value for workspace.models.rateLimit.requestsPerMinute.",
                   "minimum": 1
+                },
+                "extraRules": {
+                  "type": "array",
+                  "description": "Extra Envoy Gateway global rate-limit rules on the AI gateway route (e.g. cost-weighted limits per caller). Appended before the CE request cap.",
+                  "items": {
+                    "type": "object"
+                  }
                 }
               },
               "additionalProperties": false
@@ -930,6 +937,28 @@
                 }
               },
               "additionalProperties": false
+            },
+            "requestCosts": {
+              "type": "array",
+              "description": "Extra CEL llmRequestCosts: each metadataKey lands in gateway metadata, the llm_access log, and can weight rateLimit.extraRules.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "metadataKey": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  "cel": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "metadataKey",
+                  "cel"
+                ],
+                "additionalProperties": false
+              }
             },
             "providers": {
               "type": "object",

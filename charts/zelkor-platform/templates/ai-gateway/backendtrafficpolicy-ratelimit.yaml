@@ -4,6 +4,8 @@
 {{- $intercept := eq (include "zelkor-platform.nemoInterceptEnabled" .) "true" -}}
 {{- $rl := (.Values.aiGateway.rateLimit | default dict) -}}
 {{- $enabled := $rl.enabled | default false -}}
+{{- /* G3 socket: extra global rules (e.g. cost-weighted limits per caller) share this route's one policy. */}}
+{{- $extraRules := $rl.extraRules | default list -}}
 {{- $rpm := $rl.requestsPerMinute | int -}}
 {{- /* G4a: one policy per route (a second BackendTrafficPolicy on the same HTTPRoute is Conflicted), so fallback retry lives here. */}}
 {{- $virtual := include "zelkor-platform.aiGatewayVirtualModels" . | fromJsonArray -}}
@@ -11,7 +13,7 @@
 {{- range $virtual }}{{ $maxBackends = max $maxBackends (len .backends) }}{{ end -}}
 {{- $fallback := gt (int $maxBackends) 1 -}}
 {{- $fb := (.Values.aiGateway.fallback | default dict) -}}
-{{- if and (or $enabled $fallback) .Values.aiGateway.enabled (gt (len $hostnames) 0) $hasProviders }}
+{{- if and (or $enabled $fallback $extraRules) .Values.aiGateway.enabled (gt (len $hostnames) 0) $hasProviders }}
 {{- if and $enabled (lt $rpm 1) -}}
 {{- fail "workspace.models.rateLimit.requestsPerMinute must be >= 1 when rateLimit.enabled is true" -}}
 {{- end }}
@@ -51,11 +53,15 @@ spec:
       timeout: {{ $perTry }}
     {{- end }}
   {{- end }}
-  {{- if $enabled }}
+  {{- if or $enabled $extraRules }}
   rateLimit:
     type: Global
     global:
       rules:
+        {{- with $extraRules }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $enabled }}
         {{- /* BUG-02: shared = one install-wide bucket across every aigateway-route rule
              (Envoy Gateway otherwise keeps one counter per rule). With NeMo intercept, only
              the NeMo -> provider hop (bypass header) counts; agent -> NeMo is uncounted, so
@@ -71,5 +77,6 @@ spec:
           limit:
             requests: {{ $rpm }}
             unit: Minute
+        {{- end }}
   {{- end }}
 {{- end }}
