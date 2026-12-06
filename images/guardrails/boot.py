@@ -20,6 +20,9 @@ install_quiet_verbose()
 from message_content import install as install_message_content
 
 install_message_content()
+from origin_caller import install as install_origin_caller
+
+install_origin_caller()
 logger.info("NeMo intercept ready", extra={"event": "startup"})
 sys.argv = ["nemoguardrails"] + sys.argv[1:]
 from nemoguardrails.cli import app  # noqa: E402

@@ -44,10 +44,15 @@ spec:
               tenant_id: "%REQ(X-TENANT-ID)%"
               {{- /* H2: client id the gateway set from the key (agents, app-<name>); never the key. */}}
               caller: "%REQ(X-ZELKOR-CALLER)%"
+              {{- /* G3: on NeMo's provider calls (caller nemo), the agent-route caller NeMo serves. */}}
+              origin_caller: "%REQ(X-ZELKOR-ORIGIN-CALLER)%"
               gen_ai.request.model: "%REQ(X-AI-EG-MODEL)%"
               llm_input_token: "%DYNAMIC_METADATA(io.envoy.ai_gateway:llm_input_token)%"
               llm_output_token: "%DYNAMIC_METADATA(io.envoy.ai_gateway:llm_output_token)%"
               llm_total_token: "%DYNAMIC_METADATA(io.envoy.ai_gateway:llm_total_token)%"
+              {{- range (include "zelkor-platform.extraRequestCosts" $ | fromJsonArray) }}
+              {{ .metadataKey }}: "%DYNAMIC_METADATA(io.envoy.ai_gateway:{{ .metadataKey }})%"
+              {{- end }}
               response_code: "%RESPONSE_CODE%"
               response_code_details: "%RESPONSE_CODE_DETAILS%"
               duration_ms: "%DURATION%"

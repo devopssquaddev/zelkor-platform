@@ -129,6 +129,37 @@ per-/v1 token visibility.
   type: OutputToken
 - metadataKey: llm_total_token
   type: TotalToken
+{{- range (include "zelkor-platform.extraRequestCosts" . | fromJsonArray) }}
+- metadataKey: {{ .metadataKey }}
+  type: CEL
+  cel: {{ .cel | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+G3 socket: workspace.models.requestCosts -> extra CEL llmRequestCosts entries (validated JSON list).
+Each value lands in io.envoy.ai_gateway dynamic metadata, the llm_access log, and is usable as a
+rate-limit cost (workspace.models.rateLimit.extraRules).
+*/}}
+{{- define "zelkor-platform.extraRequestCosts" -}}
+{{- $out := list -}}
+{{- $seen := dict "llm_input_token" true "llm_output_token" true "llm_total_token" true -}}
+{{- range $i, $c := ((.Values.aiGateway).requestCosts | default list) -}}
+{{- $key := ($c.metadataKey | default "") | toString -}}
+{{- if not (regexMatch "^[a-z][a-z0-9_]{0,62}$" $key) -}}
+{{- fail (printf "workspace.models.requestCosts[%d].metadataKey %q: use lower_snake_case (max 63)" $i $key) -}}
+{{- end -}}
+{{- if index $seen $key -}}
+{{- fail (printf "workspace.models.requestCosts[%d].metadataKey %q is already used" $i $key) -}}
+{{- end -}}
+{{- $_ := set $seen $key true -}}
+{{- $cel := ($c.cel | default "") | toString | trim -}}
+{{- if not $cel -}}
+{{- fail (printf "workspace.models.requestCosts %q needs cel (a CEL expression over input_tokens, output_tokens, model, backend, ...)" $key) -}}
+{{- end -}}
+{{- $out = append $out (dict "metadataKey" $key "cel" $cel) -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end }}
 
 {{/*

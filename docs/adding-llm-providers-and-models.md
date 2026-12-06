@@ -238,6 +238,22 @@ helm upgrade zelkor-platform charts/zelkor-platform \
 
 Set `workspace.models.rateLimit.enabled=false` to omit the cap. **Pro** adds per-team USD / token ceilings and model downshift on the same `/v1` path; that is not this knob.
 
+## Cost per call and custom limits
+
+Each `/v1` call is logged as one `llm_access` JSON line by the gateway. `caller` names the key that made the call. With NeMo intercept, the provider call comes from NeMo (`caller: nemo`). `origin_caller` then names the key NeMo is serving.
+
+Add a computed cost to every call with a CEL expression. The value is logged under its key:
+
+```yaml
+workspace:
+  models:
+    requestCosts:
+      - metadataKey: llm_cost_micro_usd
+        cel: "uint(double(input_tokens) * 0.15 + double(output_tokens) * 0.60)"
+```
+
+`workspace.models.rateLimit.extraRules` takes Envoy Gateway global rate-limit rules. They are evaluated before the request cap. A rule can charge that cost per caller, for example a daily limit on `x-zelkor-origin-caller`. Over the limit, calls get HTTP 429. Zelkor Pro budgets build on these two hooks.
+
 ## Consumer key on agents
 
 Agents use OpenAI-compatible clients pointed at the platform AI Gateway base URL. The gateway **requires** the shared consumer key as `Authorization: Bearer <key>` and answers 401 without it. Do not mount provider API keys on agent Deployments.
