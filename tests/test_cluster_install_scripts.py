@@ -126,6 +126,7 @@ def test_quickstart_dry_run_greenfield():
     assert "BOOTSTRAP_GATEWAY" in out
     assert "bootstrap-gateway.sh" in out
     assert "--skip-envoy-gateway" not in out
+    assert "--ratelimit-store" not in out
     assert "HELM" in out
     assert "values-quickstart.yaml" in out
     assert "values-gateway-greenfield.yaml" in out
@@ -273,6 +274,7 @@ def test_production_dry_run_greenfield():
     assert "BOOTSTRAP_OPERATORS" in out
     assert "bootstrap-operators.sh" in out
     assert "BOOTSTRAP_GATEWAY" in out
+    assert "--ratelimit-store persistent" in out
     assert "values-production.yaml" in out
     assert "values-gateway-greenfield.yaml" in out
     assert "values-local.yaml" not in out
@@ -1199,3 +1201,51 @@ def test_production_perimeter_opt_ins():
 def test_production_profile_must_be_known():
     proc = _run(PROD, "--profile", "bogus", "--dry-run", "--hosts-agents", "agents.example.com", *PROD_JWT_ARGS)
     assert proc.returncode != 0 and "--profile" in (proc.stderr + proc.stdout)
+
+
+def _gateway_config(*args: str) -> tuple[str, str]:
+    """Rendered EG config and rate-limit store manifests (bootstrap-gateway.sh --print-config)."""
+    proc = _run(GW, "--print-config", *args)
+    assert proc.returncode == 0, proc.stderr
+    eg, _, store = proc.stdout.partition("\n---\n")
+    return eg, store
+
+
+def test_ratelimit_store_ephemeral_default_is_authenticated_and_isolated():
+    eg, store = _gateway_config()
+    assert "failClosed: false" in eg
+    assert "replicas: 1" in eg
+    assert "name: REDIS_AUTH" in eg
+    assert "enableLua" not in eg
+    assert "kind: Deployment" in store and "kind: StatefulSet" not in store
+    assert "kind: NetworkPolicy" in store
+    assert "app.kubernetes.io/name: envoy-ratelimit\n" in store
+    assert '"noeviction"' in store
+    assert '"--appendonly"\n            - "no"' in store
+    # The password only reaches Valkey through the Secret and a 0600 file, never argv or the script.
+    assert "requirepass %s" in store
+    assert "name: envoy-ratelimit-redis-auth" in store
+    assert not re.search(r"requirepass [0-9a-f]{16,}", store)
+    assert "runAsNonRoot: true" in store
+
+
+def test_ratelimit_store_persistent_keeps_counters_and_fails_closed():
+    eg, store = _gateway_config("--ratelimit-store", "persistent")
+    assert "failClosed: true" in eg
+    assert "replicas: 2" in eg
+    assert "kind: StatefulSet" in store and "kind: Deployment" not in store
+    assert "volumeClaimTemplates:" in store
+    assert '"--appendonly"\n            - "yes"' in store
+    assert '"--appendfsync"\n            - "everysec"' in store
+    assert "kind: PodDisruptionBudget" in store
+
+
+def test_ratelimit_store_rejects_unknown_mode():
+    proc = _run(GW, "--print-config", "--ratelimit-store", "redis")
+    assert proc.returncode == 2
+    assert "ephemeral or persistent" in proc.stderr
+
+
+def test_bootstrap_gateway_enable_lua_is_opt_in():
+    eg, _ = _gateway_config("--enable-lua")
+    assert "  enableEnvoyPatchPolicy: true\n  enableLua: true\n" in eg

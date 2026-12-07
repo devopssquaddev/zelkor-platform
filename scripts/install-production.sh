@@ -177,6 +177,8 @@ fi
 CLUSTER_INSTALL_NEXTAUTH_SCHEME=https
 CLUSTER_INSTALL_PG_INSTANCES=3
 CLUSTER_INSTALL_EXPECT_HA=1
+# Production keeps rate-limit counters across restarts and fails closed when the store is down.
+CLUSTER_INSTALL_RATELIMIT_STORE="${ZELKOR_RATELIMIT_STORE:-persistent}"
 CLUSTER_INSTALL_ENFORCE_STORAGE=1
 
 PRODUCTION_VALUES="${ZELKOR_REPO_ROOT}/profiles/values-production.yaml"

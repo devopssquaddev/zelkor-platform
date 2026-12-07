@@ -35,6 +35,8 @@ cluster_install_init() {
   CLUSTER_INSTALL_STRICT="${CLUSTER_INSTALL_STRICT:-0}"
   CLUSTER_INSTALL_SKIP_ENVOY_GATEWAY="${CLUSTER_INSTALL_SKIP_ENVOY_GATEWAY:-0}"
   CLUSTER_INSTALL_SKIP_AI_GATEWAY="${CLUSTER_INSTALL_SKIP_AI_GATEWAY:-0}"
+  # Rate-limit counter store passed to bootstrap-gateway.sh (empty = its default, ephemeral).
+  CLUSTER_INSTALL_RATELIMIT_STORE="${CLUSTER_INSTALL_RATELIMIT_STORE:-}"
   CLUSTER_INSTALL_NEXTAUTH_SCHEME="${CLUSTER_INSTALL_NEXTAUTH_SCHEME:-http}"
   CLUSTER_INSTALL_PG_INSTANCES="${CLUSTER_INSTALL_PG_INSTANCES:-1}"
   CLUSTER_INSTALL_EXPECT_HA="${CLUSTER_INSTALL_EXPECT_HA:-0}"
@@ -320,6 +322,9 @@ cluster_install_bootstrap_gateway_args() {
     elif [[ "$CLUSTER_INSTALL_INSTALL_AI_GATEWAY" -eq 1 ]]; then
       args+=(--patch-extension-manager)
     fi
+  fi
+  if [[ -n "$CLUSTER_INSTALL_RATELIMIT_STORE" ]]; then
+    args+=(--ratelimit-store "$CLUSTER_INSTALL_RATELIMIT_STORE")
   fi
   if [[ ${#args[@]} -gt 0 ]]; then
     printf '%s\n' "${args[@]}"
