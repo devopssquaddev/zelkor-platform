@@ -289,6 +289,17 @@ OTEL env. Explicit platform.langfuse* wins over envFrom of {release}-langfuse-ot
 {{- end }}
 
 {{/* H2: the platform appConsumers entry this app's key belongs to (default: the release name). */}}
+{{- define "zelkor-agent.validateConsumer" -}}
+{{- with .Values.platform.consumer -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$" (toString .)) -}}
+{{- fail (printf "platform.consumer %q must be a lower-case DNS label of at most 40 characters (the platform's workspace.models.appConsumers entry)" (toString .)) -}}
+{{- end -}}
+{{- if not (include "zelkor-agent.platformReleaseName" $) -}}
+{{- fail "platform.consumer needs platform.releaseName (the key lives in {release}-ai-gateway-consumer)" -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "zelkor-agent.appConsumer" -}}
 {{- (((.Values.app).identity).consumer | default .Release.Name) | toString | trim -}}
 {{- end }}
@@ -438,8 +449,29 @@ securityContext:
 {{- end }}
 
 {{/*
+Gateway client id whose key this pod holds; the gateway names it in x-zelkor-caller.
+H2 identity sidecar → app-<app.identity.consumer>; platform.consumer → app-<consumer> (its own key,
+listed in the platform's workspace.models.appConsumers); else the shared `agents` key.
+*/}}
+{{- define "zelkor-agent.consumerKeyName" -}}
+{{- if and (eq (.Values.runtime | default "aegra") "app") ((.Values.app).identity).sidecar -}}
+{{- printf "app-%s" (include "zelkor-agent.appConsumer" .) -}}
+{{- else if .Values.platform.consumer -}}
+{{- printf "app-%s" (.Values.platform.consumer | toString | trim) -}}
+{{- else -}}
+agents
+{{- end -}}
+{{- end }}
+
+{{/* Secret holding that key: platform.consumerSecret (zelkor deploy's per-agent copy in another
+     namespace, holding only this agent's key) or the platform's {releaseName}-ai-gateway-consumer. */}}
+{{- define "zelkor-agent.consumerSecretName" -}}
+{{- .Values.platform.consumerSecret | default (printf "%s-ai-gateway-consumer" (include "zelkor-agent.platformReleaseName" .)) -}}
+{{- end }}
+
+{{/*
 AI Gateway caller key (the gateway refuses /v1 without it). Explicit platform.consumerKey wins;
-else inherit {releaseName}-ai-gateway-consumer (zelkor deploy copies it into other namespaces).
+else the key named by consumerKeyName, by reference.
 */}}
 {{- define "zelkor-agent.consumerKeyEnv" -}}
 {{- $rel := include "zelkor-agent.platformReleaseName" .root -}}
@@ -449,22 +481,22 @@ else inherit {releaseName}-ai-gateway-consumer (zelkor deploy copies it into oth
 {{- else if $rel }}
   valueFrom:
     secretKeyRef:
-      name: {{ printf "%s-ai-gateway-consumer" $rel }}
-      key: agents
+      name: {{ include "zelkor-agent.consumerSecretName" .root | quote }}
+      key: {{ include "zelkor-agent.consumerKeyName" .root | quote }}
 {{- else }}
   value: ""
 {{- end }}
 {{- end }}
 
 {{- define "zelkor-agent.consumerKeyChecksum" -}}
-{{- /* Restarts the agent on its next upgrade after the platform rotated the key (the platform keeps
-     the previous key valid until then). Empty under `helm template` (no cluster lookup). */ -}}
+{{- /* Restarts the agent on its next upgrade after its key was rotated (the platform keeps the
+     previous `agents` key valid until then). Empty under `helm template` (no cluster lookup). */ -}}
 {{- $rel := include "zelkor-agent.platformReleaseName" . -}}
 {{- if .Values.platform.consumerKey -}}
 {{- .Values.platform.consumerKey | sha256sum | trunc 16 -}}
 {{- else if $rel -}}
-{{- $s := lookup "v1" "Secret" .Release.Namespace (printf "%s-ai-gateway-consumer" $rel) -}}
-{{- if and $s $s.data -}}{{- index $s.data "agents" | default "" | sha256sum | trunc 16 -}}{{- end -}}
+{{- $s := lookup "v1" "Secret" .Release.Namespace (include "zelkor-agent.consumerSecretName" .) -}}
+{{- if and $s $s.data -}}{{- index $s.data (include "zelkor-agent.consumerKeyName" .) | default "" | sha256sum | trunc 16 -}}{{- end -}}
 {{- end -}}
 {{- end }}
 
