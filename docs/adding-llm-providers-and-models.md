@@ -238,6 +238,15 @@ helm upgrade zelkor-platform charts/zelkor-platform \
 
 Set `workspace.models.rateLimit.enabled=false` to omit the cap. **Pro** adds per-team USD / token ceilings and model downshift on the same `/v1` path; that is not this knob.
 
+The counters live in a Valkey in `envoy-gateway-system` (`envoy-ratelimit-redis`). It takes connections only from the rate-limit service and needs the password in Secret `envoy-ratelimit-redis-auth`. Where the counters are kept depends on the install:
+
+| Install | Counter store | Valkey restarts | Valkey down |
+| :--- | :--- | :--- | :--- |
+| `install.sh`, `install-quickstart.sh` | In memory | Counts start from zero | Calls pass, unlimited |
+| `install-production.sh` | StatefulSet, PVC, AOF every second; 2 rate-limit replicas | At most ~1 s of counts lost | Calls get 429 |
+
+Choose it yourself with `scripts/bootstrap-gateway.sh --ratelimit-store ephemeral|persistent`. A persistent store stays persistent on later runs.
+
 ## Cost per call and custom limits
 
 Each `/v1` call is logged as one `llm_access` JSON line by the gateway. `caller` names the key that made the call. With NeMo intercept, the provider call comes from NeMo (`caller: nemo`). `origin_caller` then names the key NeMo is serving.

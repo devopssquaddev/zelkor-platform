@@ -23,6 +23,13 @@ HELM_INSTALL_TIMEOUT="${HELM_INSTALL_TIMEOUT:-15m}"
 SKIP_ENVOY_GATEWAY=0
 SKIP_AI_GATEWAY=0
 PATCH_EXTENSION_MANAGER=0
+PRINT_CONFIG=0
+# Rate-limit counter store (spec: requirements_pro_budgets_routing.md § Valkey state per profile).
+# ephemeral: in-memory Deployment; a restart resets every window. persistent: StatefulSet + PVC + AOF.
+RATELIMIT_STORE="${ZELKOR_RATELIMIT_STORE:-ephemeral}"
+RATELIMIT_REDIS_STORAGE="${ZELKOR_RATELIMIT_REDIS_STORAGE:-1Gi}"
+RATELIMIT_REDIS_STORAGE_CLASS="${ZELKOR_RATELIMIT_REDIS_STORAGE_CLASS:-}"
+ENABLE_LUA=0
 KUBECONFIG_FILE=""
 KUBE_CONTEXT=""
 KUBECTL_ARGS=()
@@ -38,6 +45,10 @@ Options:
   --skip-envoy-gateway         Skip EG install and ConfigMap patch (shared-gateway tenant)
   --skip-ai-gateway            Skip AI Gateway Helm install
   --patch-extension-manager    Explicitly replace envoy-gateway-config (restarts EG; cluster-wide)
+  --ratelimit-store MODE       ephemeral (default; counters reset on restart) or persistent
+                               (StatefulSet + PVC + AOF, rate limit fails closed, 2 rate-limit replicas)
+  --enable-lua                 Allow Lua EnvoyExtensionPolicy (cluster-wide; Zelkor Pro budget routing)
+  --print-config               Print the rendered EG config and rate-limit store manifests; no cluster access
   --kubeconfig PATH            kubectl / helm kubeconfig
   --kube-context NAME          kubectl context / helm kube-context
   -h, --help                   Show this help
@@ -69,17 +80,28 @@ while [[ $# -gt 0 ]]; do
     --skip-envoy-gateway) SKIP_ENVOY_GATEWAY=1 ;;
     --skip-ai-gateway) SKIP_AI_GATEWAY=1 ;;
     --patch-extension-manager) PATCH_EXTENSION_MANAGER=1 ;;
+    --ratelimit-store)
+      [[ $# -ge 2 ]] || { echo "missing value for --ratelimit-store" >&2; exit 2; }
+      RATELIMIT_STORE="$2"
+      shift
+      ;;
+    --enable-lua) ENABLE_LUA=1 ;;
+    --print-config) PRINT_CONFIG=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown flag: $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
 
+case "$RATELIMIT_STORE" in
+  ephemeral) RATELIMIT_FAIL_CLOSED=false; RATELIMIT_REPLICAS=1 ;;
+  persistent) RATELIMIT_FAIL_CLOSED=true; RATELIMIT_REPLICAS=2 ;;
+  *) echo "--ratelimit-store must be ephemeral or persistent, got: ${RATELIMIT_STORE}" >&2; exit 2 ;;
+esac
+
 need() {
   command -v "$1" >/dev/null 2>&1 || { echo "missing required command: $1" >&2; exit 1; }
 }
-need kubectl
-need helm
 
 if [[ -n "$KUBECONFIG_FILE" ]]; then
   KUBECTL_ARGS+=(--kubeconfig "$KUBECONFIG_FILE")
@@ -173,12 +195,17 @@ _ensure_aigw_mcp_session_seed() {
     --wait --timeout 5m
 }
 
-EG_CM_BODY=$(cat <<'EOF'
+RATELIMIT_REDIS_SECRET=envoy-ratelimit-redis-auth
+
+render_eg_config() {
+  local lua_line=""
+  [[ "$ENABLE_LUA" -eq 1 ]] && lua_line=$'\n  enableLua: true'
+  cat <<EOF
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyGateway
 extensionApis:
   enableBackend: true
-  enableEnvoyPatchPolicy: true
+  enableEnvoyPatchPolicy: true${lua_line}
 extensionManager:
   hooks:
     xdsTranslator:
@@ -207,6 +234,7 @@ logging:
 provider:
   kubernetes:
     rateLimitDeployment:
+      replicas: ${RATELIMIT_REPLICAS}
       container:
         image: docker.io/envoyproxy/ratelimit:5ae0682e
       patch:
@@ -218,21 +246,46 @@ provider:
                 containers:
                 - imagePullPolicy: IfNotPresent
                   name: envoy-ratelimit
+                  env:
+                  - name: REDIS_AUTH
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${RATELIMIT_REDIS_SECRET}
+                        key: password
     shutdownManager:
       image: envoyproxy/gateway:v1.10.0
   type: Kubernetes
 rateLimit:
-  failClosed: false
+  failClosed: ${RATELIMIT_FAIL_CLOSED}
   backend:
     type: Redis
     redis:
       url: envoy-ratelimit-redis.envoy-gateway-system.svc:6379
 EOF
-)
+}
 
-apply_ratelimit_redis() {
-  echo "Ensuring Envoy Gateway rate-limit Redis (envoy-ratelimit-redis)..."
-  kubectl "${KUBECTL_ARGS[@]}" apply -f - <<'EOF'
+EG_CM_BODY="$(render_eg_config)"
+
+# Valkey for rate-limit counters. Only envoy-ratelimit may connect (NetworkPolicy) and it must
+# authenticate (requirepass; the password lives only in the Secret). maxmemory + noeviction:
+# a full store refuses writes instead of silently dropping budget counters.
+render_ratelimit_redis() {
+  local kind=Deployment volume_mounts="" claims="" spec_extra=""
+  local store_args=(--save "" --appendonly no)
+  if [[ "$RATELIMIT_STORE" == "persistent" ]]; then
+    kind=StatefulSet
+    store_args=(--dir /data --appendonly yes --appendfsync everysec)
+    spec_extra="  serviceName: envoy-ratelimit-redis"
+    volume_mounts=$'          volumeMounts:\n            - name: data\n              mountPath: /data'
+    claims=$'  volumeClaimTemplates:\n    - metadata:\n        name: data\n      spec:\n        accessModes: ["ReadWriteOnce"]'
+    [[ -n "$RATELIMIT_REDIS_STORAGE_CLASS" ]] && claims+=$'\n'"        storageClassName: ${RATELIMIT_REDIS_STORAGE_CLASS}"
+    claims+=$'\n        resources:\n          requests:\n'"            storage: ${RATELIMIT_REDIS_STORAGE}"
+  fi
+  local extra_args="" arg
+  for arg in "${store_args[@]}"; do
+    extra_args+=$'\n'"            - \"${arg}\""
+  done
+  cat <<EOF
 apiVersion: v1
 kind: Service
 metadata:
@@ -249,16 +302,40 @@ spec:
       port: 6379
       targetPort: 6379
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: envoy-ratelimit-redis-ingress
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/name: envoy-ratelimit-redis
+    app.kubernetes.io/part-of: zelkor
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: envoy-ratelimit-redis
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy-ratelimit
+      ports:
+        - protocol: TCP
+          port: 6379
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: ${kind}
 metadata:
   name: envoy-ratelimit-redis
   namespace: envoy-gateway-system
   labels:
     app.kubernetes.io/name: envoy-ratelimit-redis
     app.kubernetes.io/part-of: zelkor
+    zelkor.io/ratelimit-store: ${RATELIMIT_STORE}
 spec:
   replicas: 1
+${spec_extra}
   selector:
     matchLabels:
       app.kubernetes.io/name: envoy-ratelimit-redis
@@ -268,13 +345,40 @@ spec:
         app.kubernetes.io/name: envoy-ratelimit-redis
         app.kubernetes.io/part-of: zelkor
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
           image: docker.io/valkey/valkey:9.1.2-alpine
           imagePullPolicy: IfNotPresent
+          # The password goes into a 0600 config file, not argv (visible in ps).
+          command: ["sh", "-c"]
+          args:
+            - umask 077 && printf 'requirepass %s\n' "\$REDIS_PASSWORD" > /tmp/auth.conf && exec valkey-server /tmp/auth.conf "\$@"
+            - valkey-server
+            - "--maxmemory"
+            - "96mb"
+            - "--maxmemory-policy"
+            - "noeviction"${extra_args}
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${RATELIMIT_REDIS_SECRET}
+                  key: password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 6379
               name: redis
+${volume_mounts}
           resources:
             requests:
               cpu: 25m
@@ -292,8 +396,60 @@ spec:
               port: 6379
             initialDelaySeconds: 2
             periodSeconds: 5
+${claims}
 EOF
-  wait_rollout envoy-gateway-system envoy-ratelimit-redis
+  if [[ "$RATELIMIT_STORE" == "persistent" ]]; then
+    cat <<'EOF'
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: envoy-ratelimit
+  namespace: envoy-gateway-system
+  labels:
+    app.kubernetes.io/part-of: zelkor
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: envoy-ratelimit
+EOF
+  fi
+}
+
+ensure_ratelimit_redis_secret() {
+  if kubectl "${KUBECTL_ARGS[@]}" get secret "$RATELIMIT_REDIS_SECRET" -n envoy-gateway-system >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "Creating rate-limit Redis password Secret (${RATELIMIT_REDIS_SECRET})..."
+  # Hex only: envoyproxy/ratelimit reads REDIS_AUTH "user:password" when it contains a colon.
+  python3 -c 'import secrets; print(secrets.token_hex(24), end="")' \
+    | kubectl "${KUBECTL_ARGS[@]}" create secret generic "$RATELIMIT_REDIS_SECRET" \
+        -n envoy-gateway-system --from-file=password=/dev/stdin >/dev/null
+  kubectl "${KUBECTL_ARGS[@]}" label secret "$RATELIMIT_REDIS_SECRET" -n envoy-gateway-system \
+    app.kubernetes.io/part-of=zelkor --overwrite >/dev/null
+}
+
+apply_ratelimit_redis() {
+  # persistent is sticky: an ephemeral re-run never replaces the StatefulSet and its PVC.
+  if [[ "$RATELIMIT_STORE" == "ephemeral" ]] \
+    && kubectl "${KUBECTL_ARGS[@]}" get statefulset envoy-ratelimit-redis -n envoy-gateway-system >/dev/null 2>&1; then
+    echo "Rate-limit Redis is persistent on this cluster; keeping it (pass --ratelimit-store persistent)"
+    RATELIMIT_STORE=persistent RATELIMIT_FAIL_CLOSED=true RATELIMIT_REPLICAS=2
+    EG_CM_BODY="$(render_eg_config)"
+  fi
+  echo "Ensuring Envoy Gateway rate-limit Redis (envoy-ratelimit-redis, ${RATELIMIT_STORE})..."
+  ensure_ratelimit_redis_secret
+  if [[ "$RATELIMIT_STORE" == "persistent" ]]; then
+    kubectl "${KUBECTL_ARGS[@]}" delete deployment envoy-ratelimit-redis -n envoy-gateway-system --ignore-not-found
+  fi
+  render_ratelimit_redis | kubectl "${KUBECTL_ARGS[@]}" apply -f -
+  if [[ "$RATELIMIT_STORE" == "persistent" ]]; then
+    kubectl "${KUBECTL_ARGS[@]}" rollout status statefulset/envoy-ratelimit-redis -n envoy-gateway-system \
+      --timeout="$ROLLOUT_WAIT_TIMEOUT"
+  else
+    wait_rollout envoy-gateway-system envoy-ratelimit-redis
+  fi
 }
 
 apply_extension_config() {
@@ -322,6 +478,15 @@ EOF
   kubectl "${KUBECTL_ARGS[@]}" rollout restart deployment/envoy-gateway -n envoy-gateway-system
   wait_rollout envoy-gateway-system envoy-gateway
 }
+
+if [[ "$PRINT_CONFIG" -eq 1 ]]; then
+  printf '%s\n---\n' "$EG_CM_BODY"
+  render_ratelimit_redis
+  exit 0
+fi
+
+need kubectl
+need helm
 
 if [[ "$SKIP_ENVOY_GATEWAY" -eq 0 ]]; then
   eg_ready=0
