@@ -30,6 +30,9 @@ RATELIMIT_STORE="${ZELKOR_RATELIMIT_STORE:-ephemeral}"
 RATELIMIT_REDIS_STORAGE="${ZELKOR_RATELIMIT_REDIS_STORAGE:-1Gi}"
 RATELIMIT_REDIS_STORAGE_CLASS="${ZELKOR_RATELIMIT_REDIS_STORAGE_CLASS:-}"
 ENABLE_LUA=0
+# Namespace whose pods labelled zelkor.io/ratelimit-reader=true may read the counters (Zelkor Pro
+# budget status). Empty = nobody but envoy-ratelimit reaches the store.
+RATELIMIT_READER_NAMESPACE="${ZELKOR_RATELIMIT_READER_NAMESPACE:-}"
 KUBECONFIG_FILE=""
 KUBE_CONTEXT=""
 KUBECTL_ARGS=()
@@ -48,6 +51,9 @@ Options:
   --ratelimit-store MODE       ephemeral (default; counters reset on restart) or persistent
                                (StatefulSet + PVC + AOF, rate limit fails closed, 2 rate-limit replicas)
   --enable-lua                 Allow Lua EnvoyExtensionPolicy (cluster-wide; Zelkor Pro budget routing)
+  --ratelimit-reader-namespace NS
+                               Let pods labelled zelkor.io/ratelimit-reader=true in NS read the
+                               rate-limit counters as a read-only user (Zelkor Pro budget status)
   --print-config               Print the rendered EG config and rate-limit store manifests; no cluster access
   --kubeconfig PATH            kubectl / helm kubeconfig
   --kube-context NAME          kubectl context / helm kube-context
@@ -86,6 +92,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --enable-lua) ENABLE_LUA=1 ;;
+    --ratelimit-reader-namespace)
+      [[ $# -ge 2 ]] || { echo "missing value for --ratelimit-reader-namespace" >&2; exit 2; }
+      RATELIMIT_READER_NAMESPACE="$2"
+      shift
+      ;;
     --print-config) PRINT_CONFIG=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown flag: $1" >&2; usage >&2; exit 2 ;;
@@ -196,6 +207,8 @@ _ensure_aigw_mcp_session_seed() {
 }
 
 RATELIMIT_REDIS_SECRET=envoy-ratelimit-redis-auth
+# Read-only Valkey user `ratelimit-reader` (GET/SCAN/TTL; no writes, no admin commands).
+RATELIMIT_READER_SECRET=envoy-ratelimit-redis-reader
 
 render_eg_config() {
   local lua_line=""
@@ -281,6 +294,10 @@ render_ratelimit_redis() {
     [[ -n "$RATELIMIT_REDIS_STORAGE_CLASS" ]] && claims+=$'\n'"        storageClassName: ${RATELIMIT_REDIS_STORAGE_CLASS}"
     claims+=$'\n        resources:\n          requests:\n'"            storage: ${RATELIMIT_REDIS_STORAGE}"
   fi
+  local reader_from=""
+  if [[ -n "$RATELIMIT_READER_NAMESPACE" ]]; then
+    reader_from=$'\n        - namespaceSelector:\n            matchLabels:\n'"              kubernetes.io/metadata.name: ${RATELIMIT_READER_NAMESPACE}"$'\n          podSelector:\n            matchLabels:\n              zelkor.io/ratelimit-reader: "true"'
+  fi
   local extra_args="" arg
   for arg in "${store_args[@]}"; do
     extra_args+=$'\n'"            - \"${arg}\""
@@ -319,7 +336,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: envoy-ratelimit
+              app.kubernetes.io/name: envoy-ratelimit${reader_from}
       ports:
         - protocol: TCP
           port: 6379
@@ -356,10 +373,10 @@ ${spec_extra}
         - name: redis
           image: docker.io/valkey/valkey:9.1.2-alpine
           imagePullPolicy: IfNotPresent
-          # The password goes into a 0600 config file, not argv (visible in ps).
+          # Passwords go into a 0600 config file, not argv (visible in ps).
           command: ["sh", "-c"]
           args:
-            - umask 077 && printf 'requirepass %s\n' "\$REDIS_PASSWORD" > /tmp/auth.conf && exec valkey-server /tmp/auth.conf "\$@"
+            - umask 077 && printf 'requirepass %s\nuser ratelimit-reader on >%s ~* resetchannels -@all +get +mget +scan +ttl +pttl +ping\n' "\$REDIS_PASSWORD" "\$READER_PASSWORD" > /tmp/auth.conf && exec valkey-server /tmp/auth.conf "\$@"
             - valkey-server
             - "--maxmemory"
             - "96mb"
@@ -370,6 +387,11 @@ ${spec_extra}
               valueFrom:
                 secretKeyRef:
                   name: ${RATELIMIT_REDIS_SECRET}
+                  key: password
+            - name: READER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${RATELIMIT_READER_SECRET}
                   key: password
           securityContext:
             allowPrivilegeEscalation: false
@@ -417,16 +439,17 @@ EOF
   fi
 }
 
-ensure_ratelimit_redis_secret() {
-  if kubectl "${KUBECTL_ARGS[@]}" get secret "$RATELIMIT_REDIS_SECRET" -n envoy-gateway-system >/dev/null 2>&1; then
+ensure_password_secret() {
+  local name="$1"
+  if kubectl "${KUBECTL_ARGS[@]}" get secret "$name" -n envoy-gateway-system >/dev/null 2>&1; then
     return 0
   fi
-  echo "Creating rate-limit Redis password Secret (${RATELIMIT_REDIS_SECRET})..."
+  echo "Creating rate-limit Redis password Secret (${name})..."
   # Hex only: envoyproxy/ratelimit reads REDIS_AUTH "user:password" when it contains a colon.
   python3 -c 'import secrets; print(secrets.token_hex(24), end="")' \
-    | kubectl "${KUBECTL_ARGS[@]}" create secret generic "$RATELIMIT_REDIS_SECRET" \
+    | kubectl "${KUBECTL_ARGS[@]}" create secret generic "$name" \
         -n envoy-gateway-system --from-file=password=/dev/stdin >/dev/null
-  kubectl "${KUBECTL_ARGS[@]}" label secret "$RATELIMIT_REDIS_SECRET" -n envoy-gateway-system \
+  kubectl "${KUBECTL_ARGS[@]}" label secret "$name" -n envoy-gateway-system \
     app.kubernetes.io/part-of=zelkor --overwrite >/dev/null
 }
 
@@ -439,7 +462,8 @@ apply_ratelimit_redis() {
     EG_CM_BODY="$(render_eg_config)"
   fi
   echo "Ensuring Envoy Gateway rate-limit Redis (envoy-ratelimit-redis, ${RATELIMIT_STORE})..."
-  ensure_ratelimit_redis_secret
+  ensure_password_secret "$RATELIMIT_REDIS_SECRET"
+  ensure_password_secret "$RATELIMIT_READER_SECRET"
   if [[ "$RATELIMIT_STORE" == "persistent" ]]; then
     kubectl "${KUBECTL_ARGS[@]}" delete deployment envoy-ratelimit-redis -n envoy-gateway-system --ignore-not-found
   fi
