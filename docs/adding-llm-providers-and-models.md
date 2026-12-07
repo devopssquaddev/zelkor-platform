@@ -243,7 +243,7 @@ The counters live in a Valkey in `envoy-gateway-system` (`envoy-ratelimit-redis`
 | Install | Counter store | Valkey restarts | Valkey down |
 | :--- | :--- | :--- | :--- |
 | `install.sh`, `install-quickstart.sh` | In memory | Counts start from zero | Calls pass, unlimited |
-| `install-production.sh` | StatefulSet, PVC, AOF every second; 2 rate-limit replicas | At most ~1 s of counts lost | Calls get 429 |
+| `install-production.sh` | StatefulSet, PVC, AOF every second; 2 rate-limit replicas | At most ~1 s of counts lost | Calls fail with HTTP 500 (fail closed) |
 
 Choose it yourself with `scripts/bootstrap-gateway.sh --ratelimit-store ephemeral|persistent`. A persistent store stays persistent on later runs.
 
