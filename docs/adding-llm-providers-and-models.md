@@ -265,17 +265,18 @@ workspace:
 
 ## Consumer key on agents
 
-Agents use OpenAI-compatible clients pointed at the platform AI Gateway base URL. The gateway **requires** the shared consumer key as `Authorization: Bearer <key>` and answers 401 without it. Do not mount provider API keys on agent Deployments.
+Agents use OpenAI-compatible clients pointed at the platform AI Gateway base URL. The gateway **requires** a consumer key as `Authorization: Bearer <key>` and answers 401 without it. Do not mount provider API keys on agent Deployments.
 
-- **Where it lives:** Secret `<release>-ai-gateway-consumer`, key `agents`. The chart generates it unless you set `workspace.models.consumerKey` (install scripts set it from `AI_GATEWAY_CONSUMER_KEY` or generate one). With GitOps tools that render without cluster access, set the value explicitly so it does not change on every render.
-- **How agents get it:** `charts/zelkor-agent` with `platform.releaseName` reads that Secret, and `zelkor deploy` copies it into other agent namespaces. Your own pods that call `/v1` read the same Secret.
+- **Where the keys live:** Secret `<release>-ai-gateway-consumer`. Key `agents` is the platform's shared key (Aegra, MCP servers, Langfuse). The chart generates it unless you set `workspace.models.consumerKey` (install scripts set it from `AI_GATEWAY_CONSUMER_KEY` or generate one). With GitOps tools that render without cluster access, set the value explicitly so it does not change on every render. Each entry in `workspace.models.appConsumers` adds a key `app-<name>`.
+- **Each agent has its own key:** `zelkor deploy` adds the release to `appConsumers` (one platform `helm upgrade --reuse-values` on the first deploy) and sets `platform.consumer` on the agent, so the pod holds only `app-<release>`. The gateway names it in `x-zelkor-caller` and the `llm_access` log. In another namespace the agent gets Secret `<agent>-ai-gateway-key` with only its own key, never the platform Secret. `zelkor undeploy` deletes that Secret and revokes the key, unless a release with the same name in another namespace still uses it.
+- **Helm without the CLI:** without `platform.consumer` the agent chart uses the shared `agents` key. To give it its own key, add the name to `workspace.models.appConsumers` and set `platform.consumer` on the agent.
 - **Models only through NeMo:** with guardrails intercept on, provider routes sit behind a separate key that only the NeMo pods hold. The consumer key cannot reach a provider directly.
 
 ### Rotate the consumer key
 
 1. `helm upgrade` the platform with a new `workspace.models.consumerKey`. Platform pods that use the key restart, and the Langfuse bootstrap Job re-runs to update the stored LLM connection.
 2. The previous key stays valid (Secret key `agents-previous`) until the next rotation, so agents keep working.
-3. Re-run `zelkor deploy` or `helm upgrade` each agent release (or `kubectl rollout restart` its Deployment) so it picks up the new key. Agents in other namespaces get a fresh copy of the Secret from `zelkor deploy`.
+3. Agents with their own key are not affected. Re-run `zelkor deploy` or `helm upgrade` for agent releases that still use the shared key (or `kubectl rollout restart` their Deployment) so they pick up the new one.
 
 How the hop fits the runtime: [Drop-In Agent Contract](architecture-agent-contract.md).
 

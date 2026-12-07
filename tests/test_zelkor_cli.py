@@ -2073,7 +2073,10 @@ def test_default_agent_on_a_platform_without_aegra_never_upgrades_the_platform(t
         pass
     assert captured["overlay"]["sharedRoute"]["asDefault"] is True
     upgrades = [c for c in captured["commands"] if "upgrade" in c]
-    assert upgrades and all("zelkor-platform" not in c[c.index("upgrade") + 1] for c in upgrades), upgrades
+    platform = [c for c in upgrades if c[c.index("upgrade") + 1] == "zelkor-platform"]
+    # The only platform upgrade registers the agent's own gateway key; the route never moves.
+    assert upgrades and all("workload.agents.attachDefaultRoute=false" not in c for c in platform), platform
+    assert all(any(a.startswith("workspace.models.appConsumers=") for a in c) for c in platform), platform
 
 
 def test_undeploy_default_agent_without_aegra_restores_nothing(tmp_path, capsys):
@@ -2342,3 +2345,110 @@ def test_deploy_f_app_identity_registers_the_consumer(tmp_path, monkeypatch):
     (up,) = _platform_upgrades(captured)
     assert up[up.index("--set-json") + 1] == 'workspace.models.appConsumers=["holmes"]'
     assert captured["overlay"]["app"]["identity"]["consumer"] == "holmes"
+
+
+# --- Own gateway key per agent (requirements_pro_budgets_routing.md § Identity) ---
+
+PLATFORM_KEYS = {"agents": "YWdlbnRz", "app-desk": "ZGVzaw==", "app-other": "b3RoZXI="}
+
+
+def _keyed_runner(captured: dict, *, top_extra: str = ""):
+    """No-Aegra platform whose consumer Secret holds the shared key and two app keys; records applies."""
+    import yaml as _yaml
+    base = _no_aegra_runner(captured, top_extra=top_extra)
+
+    def runner(argv, **kwargs):
+        if "get" in argv and "secret" in argv and "zelkor-platform-ai-gateway-consumer" in argv:
+            captured.setdefault("commands", []).append(list(argv))
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                {"metadata": {"name": "zelkor-platform-ai-gateway-consumer"}, "data": PLATFORM_KEYS}))
+        if "apply" in argv and "-f" in argv:
+            captured.setdefault("applied", []).append(
+                _yaml.safe_load(Path(argv[argv.index("-f") + 1]).read_text(encoding="utf-8")))
+        return base(argv, **kwargs)
+
+    return runner
+
+
+def _deploy_desk(tmp_path, monkeypatch, *, agent_namespace: str = "") -> dict:
+    monkeypatch.setattr("zelkor.main.ROLLOUT_WAIT_SEC", 0.0, raising=False)
+    (tmp_path / "agent.json").write_text('{"name": "desk"}', encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("hi\n", encoding="utf-8")
+    captured: dict = {}
+    try:
+        deploy_agent(root=tmp_path, env=Env(name="local", kube_context="kind-zelkor", namespace="default"),
+                     push=False, skip_build=True, all_tools=True, agent_chart=ROOT / "charts" / "zelkor-agent",
+                     platform_chart=ROOT / "charts" / "zelkor-platform", agent_namespace=agent_namespace,
+                     runner=_keyed_runner(captured, top_extra=PERIMETER))
+    except RuntimeError:
+        pass
+    assert "overlay" in captured, "helm upgrade was not reached"
+    return captured
+
+
+def test_every_agent_deploy_registers_its_own_gateway_key(tmp_path, monkeypatch):
+    captured = _deploy_desk(tmp_path, monkeypatch)
+    platform = captured["overlay"]["platform"]
+    assert platform["consumer"] == "desk" and "consumerSecret" not in platform  # platform namespace
+    assert "consumerKey" not in platform
+    (up,) = _platform_upgrades(captured)
+    assert up[up.index("--set-json") + 1] == 'workspace.models.appConsumers=["desk"]'
+
+
+def test_app_without_identity_sidecar_also_gets_its_own_key(tmp_path, monkeypatch):
+    ov, captured = _app_overlay(tmp_path, monkeypatch)
+    assert ov["platform"]["consumer"] == "holmes"
+    (up,) = _platform_upgrades(captured)
+    assert up[up.index("--set-json") + 1] == 'workspace.models.appConsumers=["holmes"]'
+
+
+def test_other_namespace_gets_only_the_agents_own_key(tmp_path, monkeypatch):
+    captured = _deploy_desk(tmp_path, monkeypatch, agent_namespace="team-a")
+    secrets = [o for o in captured.get("applied", []) if (o or {}).get("kind") == "Secret"]
+    assert [s["metadata"]["name"] for s in secrets] == ["desk-ai-gateway-key"]
+    (own,) = secrets
+    assert own["metadata"]["namespace"] == "team-a"
+    assert own["data"] == {"app-desk": PLATFORM_KEYS["app-desk"]}  # no `agents`, no other app's key
+    assert captured["overlay"]["platform"]["consumerSecret"] == "desk-ai-gateway-key"
+
+
+def _undeploy(tmp_path, capsys, *, other_holder: bool) -> tuple[dict, dict]:
+    store = tmp_path / "envs.yaml"
+    add_env(Env(name="local", kube_context="kind-zelkor", namespace="default"), store_path=store)
+    (tmp_path / "agent.json").write_text('{"name": "desk"}', encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("hi\n", encoding="utf-8")
+    captured: dict = {}
+    base = _no_aegra_runner(captured, top_extra=PERIMETER + "workspace:\n  models:\n    appConsumers:\n"
+                                                           "    - desk\n    - other\n")
+    agent_values = "platform:\n  releaseName: zelkor-platform\n  consumer: desk\n"
+
+    def runner(argv, **kwargs):
+        if "helm" in argv and "list" in argv and "-A" in argv:
+            captured.setdefault("commands", []).append(list(argv))
+            rels = [{"name": "zelkor-platform", "namespace": "default", "chart": "zelkor-platform-2.5.0"}]
+            if other_holder:
+                rels.append({"name": "desk", "namespace": "team-b", "chart": "zelkor-agent-2.5.0"})
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(rels))
+        if "helm" in argv and "get" in argv and "values" in argv and "zelkor-platform" not in argv:
+            captured.setdefault("commands", []).append(list(argv))
+            return SimpleNamespace(returncode=0, stdout=agent_values, stderr="")
+        return base(argv, **kwargs)
+
+    assert main(["--store", str(store), "--env", "local", "--platform-chart",
+                 str(ROOT / "charts" / "zelkor-platform"), "undeploy", "--namespace", "default",
+                 str(tmp_path)], runner=runner) == 0
+    return captured, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+def test_undeploy_revokes_the_agents_key(tmp_path, capsys):
+    captured, out = _undeploy(tmp_path, capsys, other_holder=False)
+    assert out["revoked_key"] == "app-desk"
+    (up,) = _platform_upgrades(captured)
+    assert up[up.index("--set-json") + 1] == 'workspace.models.appConsumers=["other"]'
+    assert any(c[-3:] == ["secret", "desk-ai-gateway-key", "--ignore-not-found"] for c in captured["commands"])
+
+
+def test_undeploy_keeps_a_key_another_release_still_holds(tmp_path, capsys):
+    captured, out = _undeploy(tmp_path, capsys, other_holder=True)
+    assert out["revoked_key"] == ""
+    assert not _platform_upgrades(captured)

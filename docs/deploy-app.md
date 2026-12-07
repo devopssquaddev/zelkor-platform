@@ -85,9 +85,9 @@ app:
     hostname: my-app.example.com
 ```
 
-## 4. Give the app its own key (optional)
+## 4. Keep the key out of the app container (optional)
 
-By default every app shares the platform's agent gateway key. With an identity sidecar, the app gets its own key, and the app container never sees it:
+Every app gets its own gateway key (`app-<name>`), so the gateway attributes its calls. By default the app container holds that key. With an identity sidecar, the sidecar holds it instead, and the app container never sees it:
 
 ```bash
 zelkor deploy --runtime app --port 8080 --graph-id my-app --app-identity
@@ -100,7 +100,7 @@ app:
     maxTokens: 4000      # optional per-call cap
 ```
 
-The CLI adds `my-app` to the platform's `workspace.models.appConsumers` (one `helm upgrade --reuse-values` of the platform) and adds a `zelkor-sidecar` container to the pod. The app's variables change to loopback addresses with no credential:
+The CLI adds a `zelkor-sidecar` container to the pod. The app's variables change to loopback addresses with no credential:
 
 | Variable | Value |
 | :--- | :--- |
@@ -120,7 +120,7 @@ The gateway now names the app in `x-zelkor-caller` (`app-my-app`), so spend and 
 
 ## Limits
 
-- Without `--app-identity`, apps share the platform's agent gateway key and spend is not split per app. Per-app budgets are a Pro feature.
+- Without `--app-identity`, the app container holds its own key and there is no `max_tokens` cap. Per-app budgets are a Pro feature.
 - No run trace (one span per call) and no MCP tools. Without the identity sidecar there is no `max_tokens` cap.
 - `--tools`, `--all-tools`, `--max-tokens`, `--timeout` and `--egress-only` are refused for `--runtime app` (set `app.identity.maxTokens` instead of `--max-tokens`).
 - Own datastores (an app's own Postgres or Redis) are not reachable yet.

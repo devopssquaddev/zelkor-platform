@@ -1427,16 +1427,13 @@ def deploy_agent(
             [f"{info.release}-tenant-jwks", f"{info.release}-tenant-jwt"],
             runner=runner,
         )
-        copy_named_secrets(
-            env,
-            agent_ns,
-            # AI Gateway caller key: the agent chart reads it from this Secret (gateway refuses /v1 without it).
-            [str(item.get("name") or "") for item in info.image_pull_secrets]
-            + [f"{info.release}-ai-gateway-consumer"],
-            runner=runner,
-        )
+        copy_named_secrets(env, agent_ns, [str(item.get("name") or "") for item in info.image_pull_secrets],
+                           runner=runner)
     _require_registered_extras(info, shape.mcp_servers)
     as_default, takes_over_front_door = resolve_default_route(env, info, release, runner=runner)
+    # Its own gateway key (x-zelkor-caller: app-<release>), not the shared `agents` key.
+    agent_key = provide_agent_key(env, info, release=release, consumer=release, agent_ns=agent_ns,
+                                  platform_chart=platform_chart, runner=runner)
     tag = os.getenv("ZELKOR_IMAGE_TAG") or ("dev" if not push else time.strftime("%Y%m%d%H%M%S"))
     image_repo = f"{registry}/zelkor-agent-{release}"
     image_ref = f"{image_repo}:{tag}"
@@ -1474,7 +1471,8 @@ def deploy_agent(
         },
         "platform": {
             "namespace": env.namespace,
-            "releaseName": info.release,  # consumer key by reference (Secret copied into agent_ns)
+            "releaseName": info.release,
+            **agent_key,  # own gateway key, by reference (never a literal in Helm values)
             "databaseUrl": info.database_url,
             "openaiBaseUrl": info.openai_base_url,
             "mcpUrl": info.mcp_url,
@@ -1536,6 +1534,84 @@ def ensure_app_consumer(env: Env, info: PlatformInfo, consumer: str, *, platform
          runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
 
 
+def agent_key_secret_name(release: str) -> str:
+    """Per-agent copy of the agent's own gateway key in a namespace other than the platform's."""
+    return f"{release}-ai-gateway-key"
+
+
+def provide_agent_key(env: Env, info: PlatformInfo, *, release: str, consumer: str, agent_ns: str,
+                      platform_chart: Path, runner: Optional[RunFn]) -> dict[str, str]:
+    """Give the agent its own gateway key (client id app-<consumer>); return its platform.* values.
+
+    In the platform namespace the chart reads that one key from the platform Secret. In another
+    namespace it gets a Secret holding only its own key, never the whole consumer Secret (which
+    holds every other agent's key and the shared `agents` key).
+    """
+    ensure_app_consumer(env, info, consumer, platform_chart=platform_chart, runner=runner)
+    values = {"consumer": consumer}
+    if agent_ns == env.namespace:
+        return values
+    key = f"app-{consumer}"
+    got = _run(kube_argv(env, "get", "secret", f"{info.release}-ai-gateway-consumer", "-o", "json"),
+               runner=runner, timeout=KUBE_RUN_TIMEOUT_SEC)
+    data = _mapping(_mapping(json.loads(got.stdout or "{}")).get("data"))
+    if not data.get(key):
+        raise RuntimeError(f"platform Secret {info.release}-ai-gateway-consumer has no key {key}; "
+                           "re-run the deploy (the platform upgrade may not have finished)")
+    name = agent_key_secret_name(release)
+    secret = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "Opaque",
+        "metadata": {"name": name, "namespace": agent_ns,
+                     "labels": {"app.kubernetes.io/part-of": "zelkor", "zelkor.io/agent-release": release}},
+        "data": {key: data[key]},
+    }
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(secret, fh)
+        path = fh.name
+    try:
+        _run(kube_argv(env_for_namespace(env, agent_ns), "apply", "-f", path),
+             runner=runner, timeout=KUBE_RUN_TIMEOUT_SEC)
+    finally:
+        Path(path).unlink(missing_ok=True)
+    return {**values, "consumerSecret": name}
+
+
+def release_consumer(values: dict[str, Any], release: str) -> str:
+    """The appConsumers entry an agent release holds a key for ("" = shared `agents` key)."""
+    app = _mapping(values.get("app"))
+    if str(values.get("runtime") or "") == "app" and _mapping(app.get("identity")).get("sidecar"):
+        return str(_mapping(app.get("identity")).get("consumer") or release)
+    return str(_mapping(values.get("platform")).get("consumer") or "")
+
+
+def consumer_holders(env: Env, platform_release: str, consumer: str, *,
+                     runner: Optional[RunFn] = None) -> list[str]:
+    """Agent releases (any namespace) of this platform that hold the key app-<consumer>."""
+    listed = _run(helm_argv(env, "list", "-A", "-o", "json"), runner=runner, check=False,
+                  timeout=KUBE_RUN_TIMEOUT_SEC)
+    if listed.returncode != 0:
+        raise RuntimeError(f"cannot list Helm releases to check who still uses key app-{consumer}: "
+                           f"{(listed.stderr or '').strip()}")
+    holders = []
+    for rel in json.loads(listed.stdout or "[]") or []:
+        rel = _mapping(rel)
+        name, rel_ns = str(rel.get("name") or ""), str(rel.get("namespace") or env.namespace)
+        if not name or not str(rel.get("chart") or "").startswith("zelkor-agent-"):
+            continue
+        got = _run(helm_argv(env_for_namespace(env, rel_ns), "get", "values", name, "-o", "yaml"),
+                   runner=runner, check=False, timeout=KUBE_RUN_TIMEOUT_SEC)
+        try:
+            values = _mapping(yaml.safe_load(got.stdout or "")) if got.returncode == 0 else {}
+        except yaml.YAMLError:
+            values = {}
+        if (str(_mapping(values.get("platform")).get("releaseName") or "") in ("", platform_release)
+                and release_consumer(values, name) == consumer):
+            holders.append(f"{rel_ns}/{name}")
+    return holders
+
+
 def _deploy_app(
     *,
     root: Path,
@@ -1570,17 +1646,12 @@ def _deploy_app(
     info = discover_platform(env, runner=runner)
     agent_ns = (agent_namespace or "").strip() or env.namespace
     bind_worker_to_agent_namespace(info, agent_ns, env.namespace)
-    if identity:  # before the Secret copy: the copy must already carry the app's key
-        ensure_app_consumer(env, info, release, platform_chart=platform_chart, runner=runner)
     if agent_ns != env.namespace:
-        copy_named_secrets(
-            env,
-            agent_ns,
-            # AI Gateway caller key: the agent chart reads it from this Secret (gateway refuses /v1 without it).
-            [str(item.get("name") or "") for item in info.image_pull_secrets]
-            + [f"{info.release}-ai-gateway-consumer"],
-            runner=runner,
-        )
+        copy_named_secrets(env, agent_ns, [str(item.get("name") or "") for item in info.image_pull_secrets],
+                           runner=runner)
+    # Its own gateway key: held by the identity sidecar (H2) or by the app itself (H1).
+    agent_key = provide_agent_key(env, info, release=release, consumer=release, agent_ns=agent_ns,
+                                  platform_chart=platform_chart, runner=runner)
     tag = os.getenv("ZELKOR_IMAGE_TAG") or ("dev" if not push else time.strftime("%Y%m%d%H%M%S"))
     image_repo = f"{registry}/zelkor-app-{release}"
     image_ref = f"{image_repo}:{tag}"
@@ -1605,6 +1676,7 @@ def _deploy_app(
         "platform": {
             "namespace": env.namespace,
             "releaseName": info.release,
+            **agent_key,
             "openaiBaseUrl": info.openai_base_url,
             **({"defaultLlmModel": info.default_llm_model} if info.default_llm_model else {}),
             **({"otlp": True} if platform_otlp_relay(info) else {}),
@@ -1738,12 +1810,18 @@ def deploy_from_values(
     fill_langfuse_from_secret(env, info, runner=runner)
     bind_worker_to_agent_namespace(info, agent_ns, env.namespace)
     app_identity = _mapping(_mapping(file_values.get("app")).get("identity"))
-    if file_runtime == "app" and app_identity.get("sidecar"):
-        # before the Secret copy below: the copy must already carry the app's key
-        consumer = str(app_identity.get("consumer") or helm_release_name(graph_id))
-        ensure_app_consumer(env, info, consumer, platform_chart=platform_chart, runner=runner)
-        file_values = dict(file_values)
-        file_values["app"] = {**_mapping(file_values.get("app")), "identity": {**app_identity, "consumer": consumer}}
+    file_platform = _mapping(file_values.get("platform"))
+    agent_key: dict[str, str] = {}
+    if not file_platform.get("consumerKey"):  # an explicit literal key opts out of per-agent keys
+        if file_runtime == "app" and app_identity.get("sidecar"):
+            consumer = str(app_identity.get("consumer") or helm_release_name(graph_id))
+            file_values = dict(file_values)
+            file_values["app"] = {**_mapping(file_values.get("app")),
+                                  "identity": {**app_identity, "consumer": consumer}}
+        else:
+            consumer = str(file_platform.get("consumer") or helm_release_name(graph_id))
+        agent_key = provide_agent_key(env, info, release=helm_release_name(graph_id), consumer=consumer,
+                                      agent_ns=agent_ns, platform_chart=platform_chart, runner=runner)
     if agent_ns != env.namespace:
         copy_verify_configmaps(
             env,
@@ -1751,18 +1829,13 @@ def deploy_from_values(
             [f"{info.release}-tenant-jwks", f"{info.release}-tenant-jwt"],
             runner=runner,
         )
-        copy_named_secrets(
-            env,
-            agent_ns,
-            # AI Gateway caller key: the agent chart reads it from this Secret (gateway refuses /v1 without it).
-            [str(item.get("name") or "") for item in info.image_pull_secrets]
-            + [f"{info.release}-ai-gateway-consumer"],
-            runner=runner,
-        )
+        copy_named_secrets(env, agent_ns, [str(item.get("name") or "") for item in info.image_pull_secrets],
+                           runner=runner)
     _require_registered_extras(info, mcp_servers_from_tools(values_path.parent))
     overlay = merge_catalog_values(
         file_values, discovered_worker_values(info, platform_namespace=env.namespace)
     )
+    overlay.setdefault("platform", {}).update(agent_key)
     if stateless:
         _apply_stateless_wrap(overlay, info)
     if file_runtime == "app":
@@ -1825,25 +1898,36 @@ def cmd_undeploy(
     restore = as_default and info.aegra_present and not [
         h for h in agent_default_holders(env, info.release, runner=runner) if h != release
     ]
+    consumer = release_consumer(values, release)
     logger.info("helm uninstall %s", release)
     _run(helm_argv(agent_env, "uninstall", release), runner=runner, capture=False, timeout=KUBE_RUN_TIMEOUT_SEC)
+    _run(kube_argv(agent_env, "delete", "secret", agent_key_secret_name(release), "--ignore-not-found"),
+         runner=runner, check=False, timeout=KUBE_RUN_TIMEOUT_SEC)
+    # Revoke its gateway key unless another release (same name, other namespace) still holds it.
+    models = _mapping(_mapping(info.helm_values.get("workspace")).get("models"))
+    current = [str(c) for c in (models.get("appConsumers") or [])]
+    revoke = bool(consumer) and consumer in current
+    if revoke:
+        try:
+            revoke = not consumer_holders(env, info.release, consumer, runner=runner)
+        except RuntimeError as exc:  # unknown holders: keep the key rather than break another agent
+            logger.warning("keeping gateway key app-%s: %s", consumer, exc)
+            revoke = False
     restored = restore
+    sets: list[str] = []
     if restored:
+        sets += ["--set", "workload.agents.attachDefaultRoute=true"]
+    if revoke:
+        sets += ["--set-json", f"workspace.models.appConsumers={json.dumps([c for c in current if c != consumer])}"]
+    if sets:
         _run(
-            helm_argv(
-                env,
-                "upgrade",
-                info.release,
-                str(platform_chart),
-                "--reuse-values",
-                "--set",
-                "workload.agents.attachDefaultRoute=true",
-            ),
+            helm_argv(env, "upgrade", info.release, str(platform_chart), "--reuse-values", *sets),
             runner=runner,
             capture=False,
             timeout=HELM_UPGRADE_TIMEOUT_SEC,
         )
-    print(json.dumps({"release": release, "uninstalled": True, "restored_default": restored}))
+    print(json.dumps({"release": release, "uninstalled": True, "restored_default": restored,
+                      "revoked_key": f"app-{consumer}" if revoke else ""}))
     return 0
 
 

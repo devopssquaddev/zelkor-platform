@@ -140,6 +140,25 @@ def test_agent_chart_inherits_the_consumer_key_from_the_platform_release():
     assert any(v == "ck-x" for k, v in explicit.items() if k[1] == "OPENAI_API_KEY")
 
 
+
+def test_agent_with_a_consumer_holds_only_its_own_key():
+    base = ("--set", "platform.consumerKey=", "--set", "platform.releaseName=zelkor-platform",
+            "--set", "platform.consumer=desk")
+    env = _agent_env(*base)
+    assert any(v == (CONSUMER, "app-desk") for k, v in env.items() if k[1] == "OPENAI_API_KEY")
+    assert (CONSUMER, "agents") not in env.values()
+    side = _agent_env("--set", "runtime=a2a", *base)
+    assert side[("sidecar", "ZELKOR_CONSUMER_KEY")] == (CONSUMER, "app-desk")
+    # Another namespace: zelkor deploy's per-agent Secret holding only this key.
+    other = _agent_env(*base, "--set", "platform.consumerSecret=desk-ai-gateway-key")
+    assert any(v == ("desk-ai-gateway-key", "app-desk") for k, v in other.items() if k[1] == "OPENAI_API_KEY")
+
+
+def test_agent_consumer_must_be_a_dns_label():
+    r = _helm_agent("--set", "platform.releaseName=zelkor-platform", "--set", "platform.consumer=Bad_Name")
+    assert r.returncode != 0 and "consumer" in r.stderr
+
+
 def _annotations(docs, name):
     return _named(docs, "Deployment", name)["spec"]["template"]["metadata"].get("annotations") or {}
 

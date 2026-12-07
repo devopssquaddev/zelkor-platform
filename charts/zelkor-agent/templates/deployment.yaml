@@ -10,6 +10,7 @@
 {{- if not (or $stateless $isApp) }}
 {{- include "zelkor-agent.validateDatastoreAttach" . }}
 {{- end }}
+{{- include "zelkor-agent.validateConsumer" . }}
 {{- $dbUrl := ((.Values.platform).databaseUrl | default "") | toString | trim }}
 {{- $valkeyUrl := ((.Values.platform).valkeyUrl | default "") | toString | trim }}
 {{- $auth := .Values.auth | default dict }}
@@ -250,8 +251,8 @@ spec:
             - name: ZELKOR_CONSUMER_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ printf "%s-ai-gateway-consumer" $rel | quote }}
-                  key: {{ printf "app-%s" (include "zelkor-agent.appConsumer" .) | quote }}
+                  name: {{ include "zelkor-agent.consumerSecretName" . | quote }}
+                  key: {{ include "zelkor-agent.consumerKeyName" . | quote }}
             - name: ZELKOR_MAX_TOKENS
               value: {{ (((.Values.app).identity).maxTokens | default 0) | quote }}
             {{- if .Values.platform.httpApis }}

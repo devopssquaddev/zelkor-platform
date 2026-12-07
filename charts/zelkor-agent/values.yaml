@@ -142,6 +142,13 @@ platform:
   releaseName: ""
   openaiBaseUrl: ""
   consumerKey: ""
+  # This agent's own gateway key: client id app-<consumer>, listed in the platform's
+  # workspace.models.appConsumers. Empty → the shared `agents` key. `zelkor deploy` sets it to the
+  # release name. The gateway names the caller in x-zelkor-caller (budgets, audit).
+  consumer: ""
+  # Secret holding that key. Empty → {releaseName}-ai-gateway-consumer. `zelkor deploy` sets it
+  # in another namespace to a per-agent copy holding only this agent's key.
+  consumerSecret: ""
   mcpUrl: ""
   # CE-15a-3: export the sidecar's traces through the platform's OTLP relay
   # ({releaseName}-otlp on the gateway, consumer-key auth). Needs releaseName and a platform
