@@ -1249,3 +1249,18 @@ def test_ratelimit_store_rejects_unknown_mode():
 def test_bootstrap_gateway_enable_lua_is_opt_in():
     eg, _ = _gateway_config("--enable-lua")
     assert "  enableEnvoyPatchPolicy: true\n  enableLua: true\n" in eg
+
+
+def test_ratelimit_store_has_a_read_only_user_with_its_own_secret():
+    _, store = _gateway_config()
+    assert "user ratelimit-reader on >%s ~* resetchannels -@all +get +mget +scan +ttl +pttl +ping" in store
+    assert "name: envoy-ratelimit-redis-reader" in store
+    assert not re.search(r"ratelimit-reader on >[0-9a-f]{16,}", store)
+    # Without --ratelimit-reader-namespace only envoy-ratelimit may connect.
+    assert "zelkor.io/ratelimit-reader" not in store
+
+
+def test_ratelimit_reader_namespace_opens_the_store_to_labelled_pods_there_only():
+    _, store = _gateway_config("--ratelimit-reader-namespace", "zelkor")
+    assert ("        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: zelkor\n"
+            "          podSelector:\n            matchLabels:\n              zelkor.io/ratelimit-reader: \"true\"") in store
