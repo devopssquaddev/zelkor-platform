@@ -25,6 +25,7 @@ COPY images/guardrails/message_content.py /app/message_content.py
 COPY images/guardrails/quiet_verbose.py /app/quiet_verbose.py
 COPY images/guardrails/boot.py /app/boot.py
 COPY images/guardrails/origin_caller.py /app/origin_caller.py
+COPY images/guardrails/tool_batch.py /app/tool_batch.py
 COPY images/guardrails/zelkor_self_check.py /app/zelkor_self_check.py
 # NeMo loads actions.py from the config directory (the ConfigMap mounts single files next to it).
 COPY images/guardrails/actions.py /etc/nemoguardrails/configs/content_safety/actions.py
@@ -35,7 +36,7 @@ COPY images/common/langfuse_keep.py /app/langfuse_keep.py
 RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin zelkor \
     && mkdir -p /etc/nemoguardrails/configs/content_safety \
     && chmod 644 /usr/local/lib/python3.13/site-packages/sitecustomize.py \
-    && chown -R zelkor:zelkor /etc/nemoguardrails /app/otel_project_route.py /app/structured_output.py /app/message_content.py /app/boot.py /app/origin_caller.py /app/zelkor_logging.py /app/langfuse_keep.py /app/zelkor_self_check.py
+    && chown -R zelkor:zelkor /etc/nemoguardrails /app/otel_project_route.py /app/structured_output.py /app/message_content.py /app/boot.py /app/origin_caller.py /app/tool_batch.py /app/zelkor_logging.py /app/langfuse_keep.py /app/zelkor_self_check.py
 RUN python -c "import sys; sys.path.insert(0, '/etc/nemoguardrails/configs/content_safety'); import actions"
 USER 1000
 
