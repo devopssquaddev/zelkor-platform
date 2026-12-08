@@ -1534,6 +1534,55 @@ def ensure_app_consumer(env: Env, info: PlatformInfo, consumer: str, *, platform
          runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
 
 
+DEVELOPER_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$")
+
+
+def cmd_key(env: Env, action: str, name: str, *, platform_chart: Optional[Path],
+            runner: Optional[RunFn] = None) -> int:
+    """Developer gateway keys (client id dev-<name>): create (idempotent, prints the key), list, revoke.
+
+    The keys live in the platform's developer Secret, which only the AI gateway route accepts. Rotate
+    with revoke + create (a removed key is gone from the Secret, so create generates a new one).
+    """
+    info = discover_platform(env, runner=runner)
+    models = _mapping(_mapping(info.helm_values.get("workspace")).get("models"))
+    current = [str(c) for c in (models.get("developerConsumers") or [])]
+    if action == "list":
+        print(json.dumps({"keys": [f"dev-{c}" for c in current]}))
+        return 0
+    name = name.removeprefix("dev-")
+    if not DEVELOPER_NAME.match(name):
+        print(f"developer name {name!r}: want a DNS label (a-z, 0-9, -; at most 40 chars)", file=sys.stderr)
+        return 1
+    if action == "revoke" and name not in current:
+        print(f"no developer key dev-{name}", file=sys.stderr)
+        return 1
+    wanted = [c for c in current if c != name] if action == "revoke" else (current if name in current
+                                                                         else [*current, name])
+    if wanted != current:
+        if platform_chart is None:
+            print("platform chart not found: pass --platform-chart or set ZELKOR_PLATFORM_CHART", file=sys.stderr)
+            return 1
+        logger.info("helm upgrade platform %s developerConsumers %s dev-%s", info.release,
+                    "-=" if action == "revoke" else "+=", name)
+        _run(helm_argv(env, "upgrade", info.release, str(platform_chart), "--reuse-values",
+                       "--set-json", f"workspace.models.developerConsumers={json.dumps(wanted)}"),
+             runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
+    if action == "revoke":
+        print(json.dumps({"revoked_key": f"dev-{name}"}))
+        return 0
+    got = _run(kube_argv(env, "get", "secret", f"{info.release}-ai-gateway-developers", "-o", "json"),
+               runner=runner, timeout=KUBE_RUN_TIMEOUT_SEC)
+    data = _mapping(_mapping(json.loads(got.stdout or "{}")).get("data"))
+    key = data.get(f"dev-{name}")
+    if not key:
+        print(f"platform Secret {info.release}-ai-gateway-developers has no key dev-{name}", file=sys.stderr)
+        return 1
+    # The key goes to stdout only; use it as the OpenAI-compatible API key against the AI gateway.
+    print(json.dumps({"client_id": f"dev-{name}", "key": base64.b64decode(key).decode()}))
+    return 0
+
+
 def agent_key_secret_name(release: str) -> str:
     """Per-agent copy of the agent's own gateway key in a namespace other than the platform's."""
     return f"{release}-ai-gateway-key"
@@ -2279,6 +2328,11 @@ def main(argv: Optional[list[str]] = None, runner: Optional[RunFn] = None) -> in
     p_jwks.add_argument("--kubeconfig", default="")
     p_jwks.add_argument("--context", default="")
 
+    p_key = sub.add_parser("key", help="developer gateway keys (client id dev-<name>)")
+    key_sub = p_key.add_subparsers(dest="key_cmd", required=True)
+    for action, text in (("create", "add a key (or print the existing one)"), ("revoke", "remove a key")):
+        key_sub.add_parser(action, help=text).add_argument("name", help="developer name, e.g. alice (key dev-alice)")
+    key_sub.add_parser("list", help="list developer keys (ids only)")
     p_env = sub.add_parser("env", help="named kubecontext targets")
     env_sub = p_env.add_subparsers(dest="env_cmd", required=True)
     p_add = env_sub.add_parser("add")
@@ -2381,6 +2435,13 @@ def main(argv: Optional[list[str]] = None, runner: Optional[RunFn] = None) -> in
         return 1
     logger.info("using env=%s context=%s namespace=%s", env.name, env.kube_context, env.namespace)
 
+    if args.cmd == "key":
+        try:
+            platform_chart = find_chart(Path(".").resolve(), "zelkor-platform", args.platform_chart,
+                                        "ZELKOR_PLATFORM_CHART")
+        except FileNotFoundError:
+            platform_chart = None  # only needed when the key list changes
+        return cmd_key(env, args.key_cmd, getattr(args, "name", ""), platform_chart=platform_chart, runner=runner)
     if args.cmd == "status":
         return cmd_status(env, runner=runner, agent_namespace=getattr(args, "namespace", "") or "")
     if args.cmd == "doctor":

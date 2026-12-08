@@ -100,6 +100,16 @@ zelkor undeploy
 
 `doctor` checks the discovered `DATABASE_URL`, `OPENAI_BASE_URL`, `MCP_URL`, and agents host. On a perimeter platform `DATABASE_URL` reports `n/a (perimeter)`. `logs` shows every container of the agent pod, prefixed by container name.
 
+## Developer keys
+
+```bash
+zelkor key create alice    # prints {"client_id": "dev-alice", "key": "..."}
+zelkor key list
+zelkor key revoke alice
+```
+
+A developer key lets one person call the AI Gateway `/v1` from their own tools as `Authorization: Bearer <key>`. The gateway names the caller `dev-alice` in `x-zelkor-caller` and the `llm_access` log. Only the AI Gateway route accepts it; it does not open Aegra or the OTLP relay. `create` adds the name to `workspace.models.developerConsumers` (one platform `helm upgrade --reuse-values`) and prints the key; for an existing name it prints the key again without an upgrade. To rotate a key, run `revoke` then `create`.
+
 ## Verify a release
 
 ```bash
@@ -121,7 +131,7 @@ zelkor verify zelkor-platform --hosts
 | :--- | :--- |
 | `--env` | Named env (kube context + namespace) |
 | `--chart` | Path to `charts/zelkor-agent` |
-| `--platform-chart` | Path to `charts/zelkor-platform` (undeploy default-route restore) |
+| `--platform-chart` | Path to `charts/zelkor-platform` (undeploy, `key create\|revoke`) |
 
 Environment variables: `ZELKOR_AGENT_CHART`, `ZELKOR_PLATFORM_CHART`, `ZELKOR_IMAGE_TAG`, `ZELKOR_DEEP_IMAGE`, `ZELKOR_AGENTS_URL`, `ZELKOR_AUTH_TOKEN`.
 
@@ -143,6 +153,7 @@ Commands registered by the `zelkor` binary:
 | `version` | ● | CLI version; platform chart when env resolves |
 | `verify RELEASE` | ● | `cosign verify` signature and SLSA provenance of every running Zelkor image |
 | `env add\|list\|use\|remove` | ● | Manage kube targets |
+| `key create\|list\|revoke NAME` | ● | Developer gateway keys (`dev-<name>`) |
 | `token mint` | ● | Mint RS256 JWT from cluster signing key (ops/testing) |
 | `token jwks` | ● | Write public JWKS from cluster ConfigMap |
 | `login` | | Pro/Enterprise — exits with upgrade message on CE |

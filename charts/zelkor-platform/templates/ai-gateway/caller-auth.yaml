@@ -23,6 +23,23 @@ data:
   {{- range $name, $key := ($keys.apps | default dict) }}
   {{ printf "app-%s" $name }}: {{ $key | b64enc | quote }}
   {{- end }}
+{{- if $keys.developers }}
+---
+{{- /* Developer keys: one client id dev-<name> per person; only the AI gateway route accepts them. */}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "zelkor-platform.aiGatewayDeveloperSecret" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "zelkor-platform.labels" (dict "root" . "intent" "aiGateway") | nindent 4 }}
+    app.kubernetes.io/component: ai-gateway
+type: Opaque
+data:
+  {{- range $name, $key := $keys.developers }}
+  {{ printf "dev-%s" $name }}: {{ $key | b64enc | quote }}
+  {{- end }}
+{{- end }}
 {{- if .Values.guardrails.nemo.enabled }}
 ---
 apiVersion: v1
@@ -58,6 +75,9 @@ spec:
   apiKeyAuth:
     credentialRefs:
       - name: {{ $consumer }}
+      {{- if $keys.developers }}
+      - name: {{ include "zelkor-platform.aiGatewayDeveloperSecret" . }}
+      {{- end }}
     extractFrom:
       - headers: [authorization]
     forwardClientIDHeader: x-zelkor-caller

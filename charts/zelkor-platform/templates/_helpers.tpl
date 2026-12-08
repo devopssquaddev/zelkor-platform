@@ -1768,6 +1768,11 @@ Only NeMo's own key opens the provider route on its separate hostname, so the by
 {{- printf "%s-ai-gateway-consumer" (include "zelkor-platform.fullname" .) -}}
 {{- end }}
 
+{{- define "zelkor-platform.aiGatewayDeveloperSecret" -}}
+{{- /* Developer keys (dev-<name>): accepted on the AI gateway route only, unlike the consumer Secret. */ -}}
+{{- printf "%s-ai-gateway-developers" (include "zelkor-platform.fullname" .) -}}
+{{- end }}
+
 {{- define "zelkor-platform.aiGatewayNemoSecret" -}}
 {{- printf "%s-ai-gateway-nemo" (include "zelkor-platform.fullname" .) -}}
 {{- end }}
@@ -1838,7 +1843,12 @@ Only NeMo's own key opens the provider route on its separate hostname, so the by
 {{- range ((.Values.aiGateway).appConsumers | default list) -}}
 {{- $_ := set $apps . (include "zelkor-platform.aiGatewaySecretKey" (dict "root" $ "secret" $consumer "key" (printf "app-%s" .))) -}}
 {{- end -}}
-{{- $_ := set .Values "_zelkorAiGatewayKeys" (dict "agents" $agents "nemo" $nemo "previous" $previous "apps" $apps) -}}
+{{- $devs := dict -}}
+{{- $devSecret := include "zelkor-platform.aiGatewayDeveloperSecret" . -}}
+{{- range ((.Values.aiGateway).developerConsumers | default list) -}}
+{{- $_ := set $devs . (include "zelkor-platform.aiGatewaySecretKey" (dict "root" $ "secret" $devSecret "key" (printf "dev-%s" .))) -}}
+{{- end -}}
+{{- $_ := set .Values "_zelkorAiGatewayKeys" (dict "agents" $agents "nemo" $nemo "previous" $previous "apps" $apps "developers" $devs) -}}
 {{- end -}}
 {{- index .Values "_zelkorAiGatewayKeys" | toJson -}}
 {{- end }}

@@ -2452,3 +2452,57 @@ def test_undeploy_keeps_a_key_another_release_still_holds(tmp_path, capsys):
     captured, out = _undeploy(tmp_path, capsys, other_holder=True)
     assert out["revoked_key"] == ""
     assert not _platform_upgrades(captured)
+
+
+def _key(tmp_path, capsys, *args, developers=("bob",), status=0):
+    store = tmp_path / "envs.yaml"
+    add_env(Env(name="local", kube_context="kind-zelkor", namespace="default"), store_path=store)
+    captured: dict = {}
+    listed = "".join(f"    - {d}\n" for d in developers)
+    base = _no_aegra_runner(captured, top_extra=PERIMETER + "workspace:\n  models:\n    developerConsumers:\n"
+                                                           + (listed or "    []\n"))
+
+    def runner(argv, **kwargs):
+        if "get" in argv and "secret" in argv and "zelkor-platform-ai-gateway-developers" in argv:
+            captured.setdefault("commands", []).append(list(argv))
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                {"data": {"dev-alice": "YWxpY2Uta2V5", "dev-bob": "Ym9iLWtleQ=="}}))
+        return base(argv, **kwargs)
+
+    assert main(["--store", str(store), "--env", "local", "--platform-chart",
+                 str(ROOT / "charts" / "zelkor-platform"), "key", *args], runner=runner) == status
+    out = capsys.readouterr().out.strip()
+    return captured, (json.loads(out.splitlines()[-1]) if out else None)
+
+
+def test_key_create_registers_the_developer_and_prints_the_key_once(tmp_path, capsys):
+    captured, out = _key(tmp_path, capsys, "create", "alice")
+    assert out == {"client_id": "dev-alice", "key": "alice-key"}
+    (up,) = _platform_upgrades(captured)
+    assert "--reuse-values" in up
+    assert up[up.index("--set-json") + 1] == 'workspace.models.developerConsumers=["bob", "alice"]'
+
+
+def test_key_create_for_an_existing_developer_skips_the_upgrade(tmp_path, capsys):
+    captured, out = _key(tmp_path, capsys, "create", "dev-bob")
+    assert out == {"client_id": "dev-bob", "key": "bob-key"}
+    assert not _platform_upgrades(captured)
+
+
+def test_key_revoke_removes_only_that_developer(tmp_path, capsys):
+    captured, out = _key(tmp_path, capsys, "revoke", "bob", developers=("alice", "bob"))
+    assert out == {"revoked_key": "dev-bob"}
+    (up,) = _platform_upgrades(captured)
+    assert up[up.index("--set-json") + 1] == 'workspace.models.developerConsumers=["alice"]'
+
+
+def test_key_revoke_unknown_and_bad_names_fail_without_upgrade(tmp_path, capsys):
+    captured, _ = _key(tmp_path, capsys, "revoke", "carol", status=1)
+    assert not _platform_upgrades(captured)
+    captured, _ = _key(tmp_path, capsys, "create", "Alice_Smith", status=1)
+    assert not _platform_upgrades(captured)
+
+
+def test_key_list_prints_ids_only(tmp_path, capsys):
+    _, out = _key(tmp_path, capsys, "list", developers=("alice", "bob"))
+    assert out == {"keys": ["dev-alice", "dev-bob"]}
