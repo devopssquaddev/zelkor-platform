@@ -57,6 +57,7 @@ data:
 {{- $hostnames := include "zelkor-platform.aiGatewayHostnames" . | fromJsonArray -}}
 {{- $hasProviders := eq (include "zelkor-platform.aiGatewayHasProviders" .) "true" -}}
 {{- $intercept := eq (include "zelkor-platform.nemoInterceptEnabled" .) "true" -}}
+{{- include "zelkor-platform.aiGatewayReservedPrefix" . -}}
 {{- if and (gt (len $hostnames) 0) $hasProviders }}
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
