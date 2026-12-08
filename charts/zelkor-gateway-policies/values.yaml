@@ -4,6 +4,9 @@ gateway:
 listeners: []
 monitoring:
   namespaceSelector: {}
+  # Optional: only pods with these labels in that namespace reach the metrics ports (19001, 1064).
+  # Empty = every pod in the namespace. Zelkor Pro routing sets zelkor.io/metrics-reader: "true".
+  podSelector: {}
   podMonitor:
     enabled: false
     interval: 30s

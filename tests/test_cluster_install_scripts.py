@@ -1264,3 +1264,15 @@ def test_ratelimit_reader_namespace_opens_the_store_to_labelled_pods_there_only(
     _, store = _gateway_config("--ratelimit-reader-namespace", "zelkor")
     assert ("        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: zelkor\n"
             "          podSelector:\n            matchLabels:\n              zelkor.io/ratelimit-reader: \"true\"") in store
+
+
+def test_metrics_reader_namespace_opens_gateway_metrics_to_labelled_pods_only():
+    """Zelkor Pro adaptive routing scrapes the ext-proc metrics (:1064); agents in the same namespace must not."""
+    _, out = _gateway_config("--metrics-reader-namespace", "zelkor")
+    assert "--set=monitoring.namespaceSelector.kubernetes\\.io/metadata\\.name=zelkor" in out
+    assert "--set-string=monitoring.podSelector.zelkor\\.io/metrics-reader=true" in out
+
+
+def test_gateway_metrics_stay_closed_without_a_reader_namespace():
+    _, out = _gateway_config()
+    assert "monitoring." not in out
