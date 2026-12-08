@@ -5,6 +5,7 @@
 {{- fail "zelkor-gateway-policies.listeners must not be empty" -}}
 {{- end -}}
 {{- $mon := .Values.monitoring.namespaceSelector | default dict -}}
+{{- $monPods := .Values.monitoring.podSelector | default dict -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -30,6 +31,13 @@ spec:
         - namespaceSelector:
             matchLabels:
               {{- toYaml $mon | nindent 14 }}
+          {{- with $monPods }}
+          podSelector:
+            matchLabels:
+              {{- range $k, $v := . }}
+              {{ $k }}: {{ $v | toString | quote }}
+              {{- end }}
+          {{- end }}
       ports:
         - port: 19001
           protocol: TCP

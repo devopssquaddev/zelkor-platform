@@ -249,6 +249,8 @@ Choose it yourself with `scripts/bootstrap-gateway.sh --ratelimit-store ephemera
 
 Zelkor Pro reads the counters to show budget spend. `--ratelimit-reader-namespace <ns>` lets pods labelled `zelkor.io/ratelimit-reader: "true"` in that namespace connect as the read-only user `ratelimit-reader` (GET, SCAN, TTL only; password in Secret `envoy-ratelimit-redis-reader`). Without the flag, only the rate-limit service connects.
 
+Zelkor Pro adaptive routing reads the AI Gateway's per-model metrics. `--metrics-reader-namespace <ns>` lets pods labelled `zelkor.io/metrics-reader: "true"` in that namespace reach the gateway's metrics ports (19001, 1064); other pods there, such as agents, cannot. The same narrowing is available to any scraper through the `zelkor-gateway-policies` values `monitoring.namespaceSelector` and `monitoring.podSelector`.
+
 ## Cost per call and custom limits
 
 Each `/v1` call is logged as one `llm_access` JSON line by the gateway. `caller` names the key that made the call. With NeMo intercept, the provider call comes from NeMo (`caller: nemo`). `origin_caller` then names the key NeMo is serving.

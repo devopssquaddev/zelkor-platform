@@ -28,6 +28,7 @@
       "type": "object",
       "properties": {
         "namespaceSelector": { "type": "object" },
+        "podSelector": { "type": "object" },
         "podMonitor": {
           "type": "object",
           "properties": {

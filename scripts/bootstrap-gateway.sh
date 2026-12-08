@@ -33,10 +33,20 @@ ENABLE_LUA=0
 # Namespace whose pods labelled zelkor.io/ratelimit-reader=true may read the counters (Zelkor Pro
 # budget status). Empty = nobody but envoy-ratelimit reaches the store.
 RATELIMIT_READER_NAMESPACE="${ZELKOR_RATELIMIT_READER_NAMESPACE:-}"
+# Namespace whose pods labelled zelkor.io/metrics-reader=true may scrape the gateway's metrics ports
+# (Zelkor Pro adaptive routing reads the AI Gateway ext-proc metrics). Empty = closed.
+METRICS_READER_NAMESPACE="${ZELKOR_METRICS_READER_NAMESPACE:-}"
 KUBECONFIG_FILE=""
 KUBE_CONTEXT=""
 KUBECTL_ARGS=()
 HELM_ARGS=()
+
+# zelkor-gateway-policies values that open the metrics ports to the reader pods (one --set per line).
+gateway_policies_monitoring_sets() {
+  [[ -n "$METRICS_READER_NAMESPACE" ]] || return 0
+  printf '%s\n' "--set=monitoring.namespaceSelector.kubernetes\\.io/metadata\\.name=${METRICS_READER_NAMESPACE}" \
+    "--set-string=monitoring.podSelector.zelkor\\.io/metrics-reader=true"
+}
 
 usage() {
   cat <<'EOF'
@@ -54,6 +64,9 @@ Options:
   --ratelimit-reader-namespace NS
                                Let pods labelled zelkor.io/ratelimit-reader=true in NS read the
                                rate-limit counters as a read-only user (Zelkor Pro budget status)
+  --metrics-reader-namespace NS
+                               Let pods labelled zelkor.io/metrics-reader=true in NS scrape the
+                               gateway metrics ports (Zelkor Pro adaptive routing)
   --print-config               Print the rendered EG config and rate-limit store manifests; no cluster access
   --kubeconfig PATH            kubectl / helm kubeconfig
   --kube-context NAME          kubectl context / helm kube-context
@@ -95,6 +108,11 @@ while [[ $# -gt 0 ]]; do
     --ratelimit-reader-namespace)
       [[ $# -ge 2 ]] || { echo "missing value for --ratelimit-reader-namespace" >&2; exit 2; }
       RATELIMIT_READER_NAMESPACE="$2"
+      shift
+      ;;
+    --metrics-reader-namespace)
+      [[ $# -ge 2 ]] || { echo "missing value for --metrics-reader-namespace" >&2; exit 2; }
+      METRICS_READER_NAMESPACE="$2"
       shift
       ;;
     --print-config) PRINT_CONFIG=1 ;;
@@ -164,6 +182,10 @@ _install_gateway_policies() {
 for i, item in enumerate(json.loads(os.environ["LISTENERS_JSON"])):
     port = item["port"] if isinstance(item, dict) else item
     print(f"--set=listeners[{i}].port={int(port)}")')
+  local monitoring_sets=()
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && monitoring_sets+=("$line")
+  done < <(gateway_policies_monitoring_sets)
   echo "Installing zelkor-gateway-policies (envoy-gateway-system)..."
   helm upgrade --install zelkor-gateway-policies "${policies_chart}" \
     "${HELM_ARGS[@]}" \
@@ -172,6 +194,7 @@ for i, item in enumerate(json.loads(os.environ["LISTENERS_JSON"])):
     --set "gateway.name=${gw_name}" \
     --set "gateway.namespace=${gw_ns}" \
     "${listener_sets[@]}" \
+    "${monitoring_sets[@]+"${monitoring_sets[@]}"}" \
     --wait --timeout 3m
 }
 
@@ -506,6 +529,8 @@ EOF
 if [[ "$PRINT_CONFIG" -eq 1 ]]; then
   printf '%s\n---\n' "$EG_CM_BODY"
   render_ratelimit_redis
+  printf -- '---\n# zelkor-gateway-policies values\n'
+  gateway_policies_monitoring_sets
   exit 0
 fi
 
