@@ -45,6 +45,7 @@ Customer-facing configuration is grouped into three layers. Templates compile th
 | `workspace.models.enabled` | AI Gateway route generation |
 | `workspace.models.consumerKey` | Platform's shared `/v1` key (`agents`); agents without `platform.consumer` use it too |
 | `workspace.models.appConsumers` | One `/v1` key `app-<name>` per entry; `zelkor deploy` adds each agent |
+| `workspace.models.developerConsumers` | One `/v1` key `dev-<name>` per entry, AI Gateway route only; `zelkor key create` adds them |
 | `workspace.models.defaultModel` | Default model id when unset on the worker |
 | `workspace.models.rateLimit.enabled` | Global `/v1` request cap (default on) |
 | `workspace.models.rateLimit.requestsPerMinute` | Shared RPM on AI Gateway `/v1` (chart default `50`) |

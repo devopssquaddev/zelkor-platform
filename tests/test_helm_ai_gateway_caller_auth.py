@@ -7,6 +7,7 @@ consumer key; providers sit on a NeMo-only hostname behind a key only NeMo pods 
 from __future__ import annotations
 
 import base64
+import json
 
 import yaml
 
@@ -17,6 +18,7 @@ OLLAMA = ("--set", "workspace.models.providers.ollamaCloud.apiKey=ollama-key")
 BYPASS = "x-zelkor-guardrails-bypass"
 CONSUMER = "zelkor-platform-ai-gateway-consumer"
 NEMO = "zelkor-platform-ai-gateway-nemo"
+DEVELOPERS = "zelkor-platform-ai-gateway-developers"
 
 
 def _render(*extra):
@@ -61,6 +63,29 @@ def test_security_policies_bind_each_route_to_its_key():
         assert auth["credentialRefs"] == [{"name": secret}]
         assert auth["extractFrom"] == [{"headers": ["authorization"]}]
         assert auth["sanitize"] is True
+
+
+def test_developer_keys_get_their_own_secret_accepted_only_on_the_ai_route():
+    docs = _render("--set-json", 'workspace.models.developerConsumers=["alice","bob"]')
+    devs = _named(docs, "Secret", DEVELOPERS)["data"]
+    assert sorted(devs) == ["dev-alice", "dev-bob"]
+    assert len({base64.b64decode(v) for v in devs.values()}) == 2
+    assert all(len(base64.b64decode(v)) >= 32 for v in devs.values())
+    assert not any(k.startswith("dev-") for k in _named(docs, "Secret", CONSUMER)["data"])
+    agent = _named(docs, "SecurityPolicy", "zelkor-platform-aigateway-caller-auth")["spec"]["apiKeyAuth"]
+    assert agent["credentialRefs"] == [{"name": CONSUMER}, {"name": DEVELOPERS}]
+    # Only the AI gateway route: no other SecurityPolicy (NeMo hop, Aegra, OTLP relay) reads them.
+    for d in docs:
+        if d["kind"] == "SecurityPolicy" and d["metadata"]["name"] != "zelkor-platform-aigateway-caller-auth":
+            assert DEVELOPERS not in json.dumps(d)
+    # No developers: no Secret and no extra reference.
+    plain = _render()
+    assert not [d for d in plain if d["kind"] == "Secret" and d["metadata"]["name"] == DEVELOPERS]
+
+
+def test_developer_names_must_be_dns_labels():
+    err = _helm(*OLLAMA, "--set-json", 'workspace.models.developerConsumers=["Alice"]', check=False)
+    assert "developerConsumers" in err
 
 
 def test_agent_route_has_no_provider_rules():

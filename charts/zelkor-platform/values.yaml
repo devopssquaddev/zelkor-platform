@@ -173,6 +173,9 @@ workspace:
     # H2: one gateway key per runtime: app workload (key "app-<name>" in the consumer Secret).
     # The gateway names the caller in x-zelkor-caller. `zelkor deploy` adds entries for apps.
     appConsumers: []
+    # One gateway key per developer (key "dev-<name>" in its own Secret, accepted on the AI gateway
+    # route only). `zelkor key create <name>` adds entries; Pro AITeams budget them as dev-<name>.
+    developerConsumers: []
     defaultModel: ''
     internalUrl: ''
     inClusterService:
