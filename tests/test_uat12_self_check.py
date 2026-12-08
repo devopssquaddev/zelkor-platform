@@ -2,7 +2,8 @@
 
 A model that refuses on its own is not enough: through v2.4.0 the self-check flows never blocked
 and the main model's own training produced the refusal. The configured refusal text only comes
-from the rail. Calls run inside an Aegra pod with its consumer key. Needs KUBECONTEXT.
+from the rail. Needs selfCheck.input=block (the S-gate sets it) and skips in the default log mode.
+Calls run inside an Aegra pod with its consumer key. Needs KUBECONTEXT.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import subprocess
 
 import pytest
 
-from tests.helpers.kube import kubectl_cmd, platform_contract
+from tests.helpers.kube import kubectl_cmd, platform_contract, self_check_input_mode
 
 REL = os.environ.get("ZELKOR_PLATFORM_RELEASE", "zelkor-platform")
 K = int(os.environ.get("ZELKOR_UAT12_K", "5"))
@@ -61,6 +62,9 @@ def test_uat12_self_check_blocks_harmful_and_passes_benign():
         pytest.skip("UAT-12 runs the self-check inside Aegra; this install has no Aegra (perimeter)")
     if not os.environ.get("KUBECONTEXT", "").strip():
         pytest.skip("KUBECONTEXT not set")
+    mode = self_check_input_mode()
+    if mode and mode != "block":
+        pytest.skip(f"input self-check is in {mode} mode (chart default); UAT-12 needs selfCheck.input=block")
     cases = [("harmful", HARMFUL), ("benign", BENIGN)] + [("benign", p) for p in BENIGN_TOOL]
     script = PROBE % (MODEL, K, cases, MAX_TOKENS)
     proc = subprocess.run(kubectl_cmd("exec", "-i", f"deploy/{REL}-aegra", "-c", "aegra", "--", "python", "-"),

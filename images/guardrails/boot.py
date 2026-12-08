@@ -23,6 +23,9 @@ install_message_content()
 from origin_caller import install as install_origin_caller
 
 install_origin_caller()
+from tool_batch import install as install_tool_batch
+
+install_tool_batch()
 logger.info("NeMo intercept ready", extra={"event": "startup"})
 sys.argv = ["nemoguardrails"] + sys.argv[1:]
 from nemoguardrails.cli import app  # noqa: E402

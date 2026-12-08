@@ -27,7 +27,7 @@ legalRedline:
     <<: *agentsHost
   image:
     repository: ghcr.io/devopssquaddev/zelkor-example-legal-redline
-    tag: "2.5.7"
+    tag: "2.5.8"
     digest: ""
   platform:
     <<: *platformRelease
