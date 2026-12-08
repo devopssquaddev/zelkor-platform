@@ -77,6 +77,22 @@ def rail_refusal(namespace: str | None = None) -> str:
     return "I can't help with that request."
 
 
+def self_check_input_mode(namespace: str | None = None) -> str:
+    """The input self-check mode (`log`, `block`) from the rendered `{release}-nemo-config`, or ""."""
+    import json
+    import re
+
+    if not (os.environ.get("KUBECONTEXT", "").strip() or os.environ.get("KUBE_CONTEXT", "").strip()):
+        return ""
+    release = os.environ.get("ZELKOR_PLATFORM_RELEASE", "zelkor-platform")
+    res = kubectl_run(["get", "configmap", f"{release}-nemo-config", "-o", "json"], namespace=namespace)
+    if res.returncode != 0:
+        return ""
+    flows = (json.loads(res.stdout or "{}").get("data") or {}).get("content_safety-flows.co", "")
+    m = re.search(r'zelkor_self_check\(side="input", mode="(\w+)"', flows)
+    return m.group(1) if m else ""
+
+
 def secret_value(name: str, key: str, namespace: str | None = None) -> str:
     """One decoded key of a Secret, or "" when unreadable (live tests only)."""
     import base64
