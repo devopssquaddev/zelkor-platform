@@ -1,6 +1,6 @@
 dependencies:
 - name: zelkor-agent
   repository: file://../../../charts/zelkor-agent
-  version: 2.5.7
-digest: sha256:6c183483bf72dbc42d95a329c44cf673c2b86578af72ea4283b890f436d476cf
-generated: "2026-11-23T19:30:14.36798+01:00"
+  version: 2.5.8
+digest: sha256:bc22654040e008c9ee5bd30d083ab62ef617e2563678b7b04fe5cc1f46842f6f
+generated: "2026-12-08T10:51:35.376027+01:00"
