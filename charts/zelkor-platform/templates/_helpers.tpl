@@ -1619,6 +1619,29 @@ JSON array of backend+match pairs for AIGatewayRoute. Prefix-namespaced ids avoi
 {{- end }}
 
 {{/*
+Model names under "zelkor/" belong to Zelkor Pro's routing route. No CE model name, provider model id
+or provider match may take one, so a Pro rule never ties with a CE rule.
+*/}}
+{{- define "zelkor-platform.aiGatewayReservedPrefix" -}}
+{{- $m := .Values.aiGateway | default dict -}}
+{{- $names := list ($m.defaultModel | default "") -}}
+{{- range ($m.virtualModels | default list) }}{{ $names = append $names (.name | default "") }}{{ end -}}
+{{- range $key, $prov := ($m.providers | default dict) -}}
+{{- if kindIs "map" $prov }}{{ range ($prov.models | default list) }}{{ $names = append $names . }}{{ end }}{{ end -}}
+{{- end -}}
+{{- range $names -}}
+{{- if hasPrefix "zelkor/" (. | toString | trim) -}}
+{{- fail (printf "workspace.models: %q uses the reserved prefix zelkor/ (Zelkor Pro routing). Pick another name." (. | toString | trim)) -}}
+{{- end -}}
+{{- end -}}
+{{- range (include "zelkor-platform.aiGatewayProviderMatches" . | fromJsonArray) -}}
+{{- if regexMatch .match "zelkor/reserved" -}}
+{{- fail (printf "workspace.models: the model match %q of %s also matches zelkor/ names (reserved for Zelkor Pro routing). Narrow it." .match .backend) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Exact x-ai-eg-model ids for the Envoy AI Gateway v1.1 catalog (/v1/models).
 Regex matches alone are not listed; completions then 500 with an empty body.
 */}}

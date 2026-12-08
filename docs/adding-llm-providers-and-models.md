@@ -206,7 +206,7 @@ workspace:
         models: [gpt-4.1-mini, claude-sonnet-4-5]
 ```
 
-Each id must match an enabled provider, as it would in a direct call. The gateway translates the request for each provider. A name must not repeat an id a provider already lists. `defaultModel` may name a virtual model.
+Each id must match an enabled provider, as it would in a direct call. The gateway translates the request for each provider. A name must not repeat an id a provider already lists. `defaultModel` may name a virtual model. Names starting with `zelkor/` are reserved for Zelkor Pro routing: no model name, provider id or `modelMatch` may take one.
 
 | Field | Default | Meaning |
 | :--- | :--- | :--- |

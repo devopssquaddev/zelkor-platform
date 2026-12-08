@@ -88,6 +88,15 @@ def test_developer_names_must_be_dns_labels():
     assert "developerConsumers" in err
 
 
+def test_zelkor_prefix_is_reserved_for_pro_routing():
+    for extra in (("--set", "workspace.models.defaultModel=zelkor/economy"),
+                  ("--set-json", 'workspace.models.virtualModels=[{"name":"zelkor/fast","models":["gpt-oss:20b"]}]'),
+                  ("--set-json", 'workspace.models.providers.openaiCompat=[{"name":"wide","host":"llm.example",'
+                                 '"apiKey":"k","prefix":"/v1","modelMatch":"^.*/.*"}]')):
+        err = _helm(*OLLAMA, *extra, check=False)
+        assert "zelkor/" in err, extra
+
+
 def test_agent_route_has_no_provider_rules():
     route = _named(_render(), "AIGatewayRoute", "zelkor-platform-aigateway-route")
     for rule in route["spec"]["rules"]:
