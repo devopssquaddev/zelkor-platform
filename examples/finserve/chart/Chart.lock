@@ -1,12 +1,12 @@
 dependencies:
 - name: zelkor-agent
   repository: file://../../../charts/zelkor-agent
-  version: 2.5.8
+  version: 2.5.9
 - name: zelkor-agent
   repository: file://../../../charts/zelkor-agent
-  version: 2.5.8
+  version: 2.5.9
 - name: zelkor-agent
   repository: file://../../../charts/zelkor-agent
-  version: 2.5.8
-digest: sha256:8265ed560e76b1858accbe642472030cdf0481f6f7f57e2c99ca96dc28b43287
-generated: "2026-12-08T10:51:28.272707+01:00"
+  version: 2.5.9
+digest: sha256:a034acf9df090f032db3a73c85adb8ac4b2cd532527c61c37fc4ce319a0f6353
+generated: "2026-12-09T07:26:28.165767+01:00"

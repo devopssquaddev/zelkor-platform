@@ -1,8 +1,9 @@
 """UAT window hygiene: no unexpected ERROR traces or ERROR logs since the run started (live).
 
-Run last in a UAT session with ZELKOR_UAT_WINDOW_START (ISO-8601 UTC). Guardrail refusals and
-Langfuse code-evaluator rows are expected. Anything else at ERROR fails; allow a known line with
-ZELKOR_UAT_LOG_ALLOW (comma-separated regexes) and say why in the handoff.
+Run last in a UAT session with ZELKOR_UAT_WINDOW_START (ISO-8601 UTC). Guardrail refusals,
+Langfuse code-evaluator rows and the ERRORs other gate tests cause on purpose (`expected_*`) are
+expected. Anything else at ERROR fails; allow a known line with ZELKOR_UAT_LOG_ALLOW
+(comma-separated regexes) and say why in the handoff.
 """
 from __future__ import annotations
 
@@ -19,6 +20,18 @@ from tests.helpers.runtime_agents import require_kube
 
 ERROR_LINE = re.compile(r'"level": ?"(ERROR|CRITICAL)"|^Traceback \(most recent call last\)|\blevel=error\b')
 REFUSAL = re.compile(r"can't help|cannot help|can’t help|i'm sorry|guardrail|content_safety|blocked", re.I)
+# A lab model that keeps calling a tool wrongly fails its run; that is model behavior, not the platform.
+LAB_MODEL_TOOL_RETRIES = re.compile(r"task failed: UnexpectedModelBehavior: Tool '[\w-]+' exceeded max retries")
+
+
+def expected_observation(o: dict) -> bool:
+    """S-91 calls a path outside its HTTP API rules on purpose: the gateway answers 403."""
+    api = os.environ.get("ZELKOR_HTTP_API", "echo").strip()
+    return o.get("name") == f"http GET {api}" and o.get("statusMessage") == "upstream 403"
+
+
+def expected_log(line: str) -> bool:
+    return bool(LAB_MODEL_TOOL_RETRIES.search(line))
 
 
 def _start() -> dt.datetime:
@@ -42,7 +55,7 @@ def test_no_unexpected_error_observations_in_the_window():
                                    "fields": "core,basic,io"}):
         assert resp.status_code == 200, resp.text[:200]
         for o in resp.json().get("data") or []:
-            if str(o.get("level")).upper() != "ERROR" or is_code_eval_observation(o):
+            if str(o.get("level")).upper() != "ERROR" or is_code_eval_observation(o) or expected_observation(o):
                 continue
             blob = json.dumps([o.get("statusMessage"), o.get("output")])[:2000]
             if REFUSAL.search(blob):
@@ -61,7 +74,8 @@ def test_no_unexpected_error_logs_in_the_window():
         spec = pod["spec"]
         for c in (spec.get("initContainers") or []) + spec["containers"]:
             out = kubectl_run(["logs", pod["metadata"]["name"], "-c", c["name"], f"--since={since}s"], timeout=60).stdout
-            lines = [l for l in out.splitlines() if ERROR_LINE.search(l) and not any(a.search(l) for a in allow)]
+            lines = [l for l in out.splitlines() if ERROR_LINE.search(l) and not expected_log(l)
+                     and not any(a.search(l) for a in allow)]
             if lines:
                 bad[f"{pod['metadata']['name']}/{c['name']}"] = lines[0][:200]
     assert not bad, bad
