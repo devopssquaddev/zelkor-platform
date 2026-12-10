@@ -64,6 +64,12 @@ spec:
         - claim: {{ . | quote }}
           header: {{ if eq . "tenant_id" }}{{ "X-Tenant-ID" | quote }}{{ else if eq . "org_id" }}{{ "X-Zelkor-Claim-Org-Id" | quote }}{{ else if eq . "sub" }}{{ "X-Zelkor-Claim-Sub" | quote }}{{ else }}{{ printf "X-Zelkor-Claim-%s" . | quote }}{{ end }}
 {{- end }}
+{{- range ($jwt.forwardClaims | default list) }}
+{{- if not (has . $claims) }}
+        - claim: {{ . | quote }}
+          header: {{ printf "X-Zelkor-Claim-%s" . | quote }}
+{{- end }}
+{{- end }}
     authorization:
       defaultAction: Deny
       rules:

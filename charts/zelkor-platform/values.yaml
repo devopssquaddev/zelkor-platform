@@ -50,6 +50,9 @@ platform:
       - tenant_id
       - org_id
       - sub
+      # Extra JWT claims copied to headers on the MCP route (X-Zelkor-Claim-<claim>), e.g. [email] so an
+      # approval service can tell an approver known only by e-mail from the requester. Not used for tenancy.
+      forwardClaims: []
       localSigning:
         enabled: false
         seedTenant: ''

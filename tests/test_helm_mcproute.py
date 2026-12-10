@@ -332,3 +332,14 @@ def test_extra_backends_get_a_gateway_only_ingress_policy():
     assert "owning-gateway-name" in str(peer["podSelector"]) and "namespaceSelector" in peer
     plain = _docs(_helm().stdout)
     assert not [d for d in plain if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"].endswith("-mcp-extra-ingress")]
+
+
+def test_forward_claims_add_headers_but_not_tenancy():
+    """A7: forwardClaims copies extra claims (e-mail for approvals) to headers; tenancy stays tenantClaims."""
+    base = _mcproute(_docs(_helm_local_jwks().stdout))["spec"]["securityPolicy"]["oauth"]["claimToHeaders"]
+    r = _helm_local_jwks("--set", "platform.tenants.jwt.forwardClaims={email,sub}")
+    assert r.returncode == 0, r.stderr
+    oauth = _mcproute(_docs(r.stdout))["spec"]["securityPolicy"]["oauth"]
+    assert oauth["claimToHeaders"] == base + [{"claim": "email", "header": "X-Zelkor-Claim-email"}]  # sub not twice
+    bad = _helm_local_jwks("--set", "platform.tenants.jwt.forwardClaims={x-email}")
+    assert bad.returncode != 0

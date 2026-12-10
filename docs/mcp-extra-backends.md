@@ -131,6 +131,7 @@ workspace:
 ```
 
 - The gateway calls `http://mcp-proxy:8000/mcp/<backend>` with the caller's `X-Zelkor-Claim-Sub`, `X-Tenant-ID`, `x-zelkor-thread-id` and `x-zelkor-run-id`. Tool names arrive without the `<backend>__` prefix.
+- The caller's e-mail comes as `X-Zelkor-Claim-email` when you set `platform.tenants.jwt.forwardClaims: [email]` (an approval proxy uses it to tell an approver known only by e-mail from the requester). The gateway sets these claim headers from the verified token; a client cannot send its own.
 - The proxy finds each backend's real URL, and the Secret that holds its `apiKey`, in the `MCP_BACKEND_UPSTREAMS` key of the `zelkor-platform-contract` ConfigMap. The gateway sends no backend credential to the proxy.
 - Label the proxy pods `zelkor.io/mcp-extra: "true"`, or the platform's default-deny NetworkPolicy blocks the gateway.
 - If the proxy is down, its backends drop out of `tools/list` and their calls fail; other backends keep working.

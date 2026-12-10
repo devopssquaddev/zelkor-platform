@@ -30,7 +30,7 @@ Customer-facing configuration is grouped into three layers. Templates compile th
 
 | Path | Role |
 | :--- | :--- |
-| `platform.tenants.jwt` | Issuer, audiences, JWKS ConfigMap or remote URI, tenant claims |
+| `platform.tenants.jwt` | Issuer, audiences, JWKS ConfigMap or remote URI, tenant claims; `forwardClaims` (e.g. `[email]`) copies extra claims to `X-Zelkor-Claim-<claim>` headers on the MCP route |
 | `platform.tenants.sso.enabled` | **Pro** — fails on CE chart without entitlement |
 | `platform.tenants.orgMappings` | Map org ids to tenant ids on the Aegra worker |
 | `platform.telemetry.level` / `format` | Process log level and JSON/text |

@@ -227,6 +227,15 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "forwardClaims": {
+                  "type": "array",
+                  "description": "Extra JWT claims copied to X-Zelkor-Claim-<claim> headers on the MCP route (not used for tenancy).",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+                    "description": "A top-level JWT claim name, e.g. email."
+                  }
                 }
               },
               "additionalProperties": false
