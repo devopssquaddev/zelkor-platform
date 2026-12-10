@@ -331,6 +331,15 @@ workspace:
     #       - {action: Allow, methods: [GET], path: /repos/}
     #       - {action: Allow, path: {type: RegularExpression, value: "^/orgs/[^/]+/issues$"}}
     httpApis: []
+    # G5 socket: route the listed MCP backends ("*" = all) through an MCP proxy Service in the
+    # release namespace, at /mcp/<backend> (Zelkor Pro approvals, or your own MCP firewall /
+    # DLP / audit proxy). The proxy reads the real addresses and credential Secret names from
+    # the contract key MCP_BACKEND_UPSTREAMS, and its pods need the zelkor.io/mcp-extra label
+    # (default-deny ingress). Empty service = off.
+    interpose:
+      service: ''
+      port: 0
+      backends: []
     # CE-9: tool policy for natives and extras. deny uses agent-visible names
     # ("object__delete", "object__write*", "qdrant__*"); enforced at Envoy and mirrored
     # by native backends. MCP readOnlyHint/destructiveHint are never trusted.

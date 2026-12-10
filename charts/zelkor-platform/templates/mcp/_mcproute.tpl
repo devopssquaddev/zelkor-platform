@@ -250,3 +250,107 @@ CE-9 tool policy. workspace.tools.policy.deny entries are agent-visible names:
 - name: MCP_RATE_LIMIT_PER_MINUTE
   value: {{ include "zelkor-platform.mcpRateLimitEnv" .root | quote }}
 {{- end }}
+
+{{- /*
+G5 socket workspace.tools.interpose {service, port, backends}: the listed backends ("*" = all)
+are routed through an MCP proxy Service in the release namespace at /mcp/<backend> (approval
+gate, firewall, DLP, audit). Returns JSON {} when off, else {service, port, host, backends}.
+The proxy reaches the real backends from MCP_BACKEND_UPSTREAMS (contract).
+*/}}
+{{- define "zelkor-platform.mcpInterpose" -}}
+{{- $ip := (.Values.mcp.interpose | default dict) -}}
+{{- $svc := ($ip.service | default "" | toString | trim) -}}
+{{- if not $svc -}}
+{{- dict | toJson -}}
+{{- else -}}
+{{- $known := list -}}
+{{- range (include "zelkor-platform.mcpNativeBackends" . | fromJsonArray) }}{{- $known = append $known .name -}}{{- end -}}
+{{- range (.Values.mcp.extraBackends | default list) }}{{- $known = append $known .name -}}{{- end -}}
+{{- $want := $ip.backends | default list -}}
+{{- $names := list -}}
+{{- if has "*" $want -}}{{- $names = $known -}}{{- else -}}{{- $names = $want -}}{{- end -}}
+{{- dict "service" $svc "port" (int $ip.port) "host" (printf "%s.%s.svc.cluster.local" $svc .Release.Namespace) "backends" $names | toJson -}}
+{{- end -}}
+{{- end }}
+
+{{- define "zelkor-platform.compile.mcpInterpose" -}}
+{{- $ip := (.Values.mcp.interpose | default dict) -}}
+{{- if not (kindIs "map" $ip) -}}{{- fail "workspace.tools.interpose must be an object" -}}{{- end -}}
+{{- range $k, $_ := $ip -}}
+{{- if not (has $k (list "service" "port" "backends")) -}}
+{{- fail (printf "workspace.tools.interpose: unknown key %q (allowed: service, port, backends)" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $svc := ($ip.service | default "" | toString | trim) -}}
+{{- $want := $ip.backends | default list -}}
+{{- if $svc -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $svc) -}}
+{{- fail (printf "workspace.tools.interpose.service %q must be a Service name (DNS label) in the release namespace" $svc) -}}
+{{- end -}}
+{{- $port := int ($ip.port | default 0) -}}
+{{- if or (lt $port 1) (gt $port 65535) -}}{{- fail "workspace.tools.interpose.port is required (1-65535) when service is set" -}}{{- end -}}
+{{- if eq (len $want) 0 -}}{{- fail "workspace.tools.interpose.backends must list at least one backend (or \"*\") when service is set" -}}{{- end -}}
+{{- $natives := list -}}
+{{- range (include "zelkor-platform.mcpNativeBackends" . | fromJsonArray) }}{{- $natives = append $natives .name -}}{{- end -}}
+{{- $known := $natives -}}
+{{- range (.Values.mcp.extraBackends | default list) }}{{- $known = append $known .name -}}{{- end -}}
+{{- if and (has "*" $want) (gt (len $want) 1) -}}{{- fail "workspace.tools.interpose.backends: \"*\" must be the only entry" -}}{{- end -}}
+{{- range $i, $b := $want -}}
+{{- if and (ne (toString $b) "*") (not (has (toString $b) $known)) -}}
+{{- fail (printf "workspace.tools.interpose.backends[%d] %q is not an enabled native or extra backend" $i (toString $b)) -}}
+{{- end -}}
+{{- end -}}
+{{- $refKind := ((.Values.mcp.mcproute | default dict).nativeRefKind | default "Backend") | trim -}}
+{{- if eq $refKind "Service" -}}
+{{- range $want -}}
+{{- if or (eq (toString .) "*") (has (toString .) $natives) -}}
+{{- fail "workspace.tools.interpose: native backends need gateway.mcproute.nativeRefKind Backend" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- else if gt (len $want) 0 -}}
+{{- fail "workspace.tools.interpose.backends needs interpose.service" -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Contract MCP_BACKEND_UPSTREAMS for the interpose proxy: the real address of each interposed
+backend and where its credential lives (never the credential itself). JSON list.
+*/}}
+{{- define "zelkor-platform.mcpBackendUpstreams" -}}
+{{- $ip := include "zelkor-platform.mcpInterpose" . | fromJson -}}
+{{- $out := list -}}
+{{- if $ip.service -}}
+{{- $ns := .Release.Namespace -}}
+{{- $fn := include "zelkor-platform.fullname" . -}}
+{{- range (include "zelkor-platform.mcpNativeBackends" . | fromJsonArray) -}}
+{{- if has .name $ip.backends -}}
+{{- $out = append $out (dict "name" .name "url" (printf "http://%s:8080/mcp" .hostname) "forwardHeaders" (list "Authorization" "traceparent" "tracestate")) -}}
+{{- end -}}
+{{- end -}}
+{{- range (.Values.mcp.extraBackends | default list) -}}
+{{- if has .name $ip.backends -}}
+{{- $svc := .service | default dict -}}
+{{- $fqdn := .fqdn | default dict -}}
+{{- $path := .path | default "/mcp" -}}
+{{- $u := dict "name" .name -}}
+{{- if $svc.name -}}
+{{- $_ := set $u "url" (printf "http://%s.%s.svc.cluster.local:%v%s" $svc.name $ns ($svc.port | default 8080) $path) -}}
+{{- else -}}
+{{- $_ := set $u "url" (printf "https://%s:%v%s" $fqdn.hostname ($fqdn.port | default 443) $path) -}}
+{{- if (.tls).caSecretRef -}}{{- $_ := set $u "caSecretRef" .tls.caSecretRef -}}{{- end -}}
+{{- end -}}
+{{- if (.apiKey).secretRef -}}
+{{- $hdr := .apiKey.header | default "Authorization" -}}
+{{- /* Same as the gateway's own injection: Authorization gets "Bearer ", other headers the raw key. */ -}}
+{{- $_ := set $u "credential" (dict "secretRef" .apiKey.secretRef.name "key" "apiKey" "header" $hdr "prefix" (ternary "Bearer " "" (eq (lower $hdr) "authorization"))) -}}
+{{- end -}}
+{{- $fh := list -}}
+{{- range (.forwardHeaders | default list) }}{{- if kindIs "map" . }}{{- $fh = append $fh .name -}}{{- else }}{{- $fh = append $fh (toString .) -}}{{- end }}{{- end -}}
+{{- if $fh -}}{{- $_ := set $u "forwardHeaders" $fh -}}{{- end -}}
+{{- $out = append $out $u -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end }}

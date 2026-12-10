@@ -102,26 +102,38 @@ spec:
 {{- end }}
         - cel: {{ join " || " $cels | quote }}
   backendRefs:
+{{- $ip := include "zelkor-platform.mcpInterpose" . | fromJson -}}
+{{- $gated := $ip.backends | default list -}}
 {{- $natives := include "zelkor-platform.mcpNativeBackends" . | fromJsonArray -}}
 {{- range $natives }}
+{{- $via := has .name $gated }}
     - name: {{ if eq $refKind "Service" }}{{ printf "%s-mcp-%s" $fn .name }}{{ else }}{{ .name }}{{ end }}
 {{- if $nativeGroup }}
       group: {{ $nativeGroup }}
 {{- end }}
       kind: {{ $nativeKind }}
-      port: 8080
-      path: /mcp
+      port: {{ if $via }}{{ $ip.port }}{{ else }}8080{{ end }}
+      path: {{ if $via }}{{ printf "/mcp/%s" .name }}{{ else }}/mcp{{ end }}
       forwardHeaders:
         - name: Authorization
         # W3C trace context: a backend's own downstream call (aigateway /v1) joins the run's trace
         - name: traceparent
         - name: tracestate
+        # G5: the run that made the call (approval result goes back to this thread)
+        - name: x-zelkor-thread-id
+        - name: x-zelkor-run-id
 {{- end }}
 {{- range $idx, $item := (.Values.mcp.extraBackends | default list) }}
+{{- $via := has $item.name $gated }}
     - name: {{ $item.name }}
 {{- $svc := $item.service | default dict -}}
 {{- $fqdn := $item.fqdn | default dict -}}
-{{- if $svc.name }}
+{{- if $via }}
+      group: gateway.envoyproxy.io
+      kind: Backend
+      port: {{ $ip.port }}
+      path: {{ printf "/mcp/%s" $item.name | quote }}
+{{- else if $svc.name }}
       kind: Service
       port: {{ $svc.port | default 8080 }}
 {{- else }}
@@ -129,11 +141,17 @@ spec:
       kind: Backend
       port: {{ $fqdn.port | default 443 }}
 {{- end }}
+{{- if not $via }}
       path: {{ $item.path | default "/mcp" | quote }}
-{{- if $item.forwardHeaders }}
+{{- end }}
+{{- if or $item.forwardHeaders $via }}
       forwardHeaders:
 {{- range $item.forwardHeaders }}
-        - name: {{ .name | default . | quote }}
+        - name: {{ if kindIs "map" . }}{{ .name | quote }}{{ else }}{{ . | quote }}{{ end }}
+{{- end }}
+{{- if $via }}
+        - name: x-zelkor-thread-id
+        - name: x-zelkor-run-id
 {{- end }}
 {{- end }}
 {{- if $item.toolSelector }}
@@ -163,7 +181,8 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if ($item.apiKey).secretRef }}
+{{- /* Interposed: the proxy holds the credential (MCP_BACKEND_UPSTREAMS); the gateway hop to it carries none. */}}
+{{- if and ($item.apiKey).secretRef (not $via) }}
       securityPolicy:
         apiKey:
           secretRef:
@@ -175,7 +194,22 @@ spec:
 {{- end }}
 {{- range $idx, $item := (.Values.mcp.extraBackends | default list) }}
 {{- $fqdn := $item.fqdn | default dict -}}
-{{- if $fqdn.hostname }}
+{{- if has $item.name $gated }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: {{ $item.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "zelkor-platform.labels" (dict "root" $ "intent" (printf "mcp.extra.%s" $item.name)) | nindent 4 }}
+    app.kubernetes.io/component: mcp-extra
+spec:
+  endpoints:
+    - fqdn:
+        hostname: {{ $ip.host | quote }}
+        port: {{ $ip.port }}
+{{- else if $fqdn.hostname }}
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: Backend

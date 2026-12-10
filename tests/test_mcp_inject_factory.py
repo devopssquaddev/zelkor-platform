@@ -119,7 +119,7 @@ def test_create_run_opens_one_session_lifecycle(
     open_count = 0
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         nonlocal open_count
         open_count += 1
         yield session
@@ -149,15 +149,17 @@ def test_create_run_forwards_bearer(reset_spec_cache, stub_langchain_mcp_adapter
     captured = {}
 
     @asynccontextmanager
-    async def capture_session(bearer):
+    async def capture_session(bearer, headers=None):
         captured["bearer"] = bearer
+        captured["headers"] = headers
         session = SimpleNamespace()
         session.initialize = AsyncMock()
         session.list_tools = AsyncMock(return_value=SimpleNamespace(tools=[]))
         yield session
 
     factory = _make_mode_b_graph_factory(_fake_orig, (), {}, (), ())
-    cfg = {"configurable": {"langgraph_auth_user": {"authorization": "Bearer abc"}}}
+    cfg = {"configurable": {"langgraph_auth_user": {"authorization": "Bearer abc"},
+                            "thread_id": "th-1", "run_id": "run-1"}}
 
     with (
         patch.object(mcp_inject, "_mcp_client_session", capture_session),
@@ -169,6 +171,7 @@ def test_create_run_forwards_bearer(reset_spec_cache, stub_langchain_mcp_adapter
         ctx = factory(cfg, _runtime("threads.create_run"))
         asyncio.run(_consume(ctx))
     assert captured["bearer"] == "Bearer abc"
+    assert captured["headers"] == {"x-zelkor-thread-id": "th-1", "x-zelkor-run-id": "run-1"}
 
 
 async def _consume(ctx):

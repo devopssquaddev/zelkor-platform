@@ -548,9 +548,22 @@ def _build_stub_tools(
     return [_stub_from_spec(spec) for spec in selected]
 
 
+def run_headers(config: Optional[dict] = None) -> Dict[str, str]:
+    """G5: thread and run of the current run, so a gated tool's result can return to this thread."""
+    cfg = config if isinstance(config, dict) else _current_run_config()
+    conf = (cfg or {}).get("configurable") or {}
+    out = {}
+    for header, key in (("x-zelkor-thread-id", "thread_id"), ("x-zelkor-run-id", "run_id")):
+        value = str(conf.get(key) or "").strip()
+        if value:
+            out[header] = value
+    return out
+
+
 @asynccontextmanager
 async def _mcp_client_session(
     bearer: str,
+    extra_headers: Optional[Dict[str, str]] = None,
 ) -> AsyncIterator[Any]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
@@ -562,7 +575,7 @@ async def _mcp_client_session(
     auth = bearer if bearer.lower().startswith("bearer ") else f"Bearer {bearer}"
     timeout = httpx.Timeout(120.0, connect=30.0)
     async with httpx.AsyncClient(
-        headers={"Authorization": auth},
+        headers={**(extra_headers or {}), "Authorization": auth},
         timeout=timeout,
     ) as http_client:
         async with streamable_http_client(url, http_client=http_client) as streams:
@@ -644,7 +657,7 @@ async def mcp_run_session() -> AsyncIterator[None]:
     if not url or not bearer:
         yield
         return
-    async with _mcp_client_session(bearer) as session:
+    async with _mcp_client_session(bearer, run_headers()) as session:
         token = _RUN_MCP.set({"session": session})
         try:
             yield
@@ -673,7 +686,7 @@ async def _call_tool_unspanned(name: str, arguments: Optional[dict[str, Any]]) -
     bearer = inbound_authorization()
     if not bearer:
         return _tool_error_text(RuntimeError("no MCP bearer"))
-    async with _mcp_client_session(bearer) as session:
+    async with _mcp_client_session(bearer, run_headers()) as session:
         result = await _session_call_tool(session, name, arguments)
     return _tool_result_text(result)
 
@@ -751,7 +764,7 @@ def _make_mode_b_graph_factory(
 
         @asynccontextmanager
         async def _run_session():
-            async with _mcp_client_session(bearer) as session:
+            async with _mcp_client_session(bearer, run_headers(config if isinstance(config, dict) else None)) as session:
                 session_holder: dict[str, Any] = {"session": session, "reinitialized": False}
                 specs = await _list_tools_cached(session, config if isinstance(config, dict) else None)
                 tools = _build_session_tools(
@@ -806,7 +819,7 @@ async def zelkor_mcp_tools(
         yield []
         return
 
-    async with _mcp_client_session(bearer) as session:
+    async with _mcp_client_session(bearer, run_headers(config if isinstance(config, dict) else None)) as session:
         session_holder: dict[str, Any] = {"session": session, "reinitialized": False}
         specs = await _list_tools_cached(session, config if isinstance(config, dict) else None)
         yield _build_session_tools(session, specs, prefix_tuple, name_tuple, session_holder)

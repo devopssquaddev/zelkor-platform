@@ -43,7 +43,7 @@ def test_mcproute_requires_gateway_or_parent_ref():
 
 def test_native_backends_forward_authorization_and_trace_context_only():
     """Authorization for the backend's own JWT check; W3C trace context so a backend's
-    downstream call (aigateway /v1) joins the agent run's trace. Nothing else."""
+    downstream call (aigateway /v1) joins the agent run's trace; G5 run headers. Nothing else."""
     r = _helm()
     assert r.returncode == 0, r.stderr
     route = _mcproute(_docs(r.stdout))
@@ -51,7 +51,7 @@ def test_native_backends_forward_authorization_and_trace_context_only():
     assert len(natives) >= 4
     for ref in natives:
         headers = [h.get("name") if isinstance(h, dict) else h for h in ref.get("forwardHeaders") or []]
-        assert headers == ["Authorization", "traceparent", "tracestate"]
+        assert headers == ["Authorization", "traceparent", "tracestate", "x-zelkor-thread-id", "x-zelkor-run-id"]
         assert ref.get("group") == "gateway.envoyproxy.io"
         assert ref.get("kind") == "Backend"
 

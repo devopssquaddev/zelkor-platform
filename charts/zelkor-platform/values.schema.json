@@ -1888,6 +1888,30 @@
                 }
               }
             },
+            "interpose": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "G5 socket: route the listed MCP backends through an MCP proxy Service in the release namespace (approval gate, firewall, DLP, audit). Empty service = off.",
+              "properties": {
+                "service": {
+                  "type": "string",
+                  "description": "Service name (DNS label) in the release namespace; empty = off."
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535,
+                  "description": "Service port; the proxy serves /mcp/<backend>."
+                },
+                "backends": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Native or extra backend names, or [\"*\"] for all."
+                }
+              }
+            },
             "policy": {
               "type": "object",
               "description": "CE-9 MCP tool policy for every backend on the gateway.",

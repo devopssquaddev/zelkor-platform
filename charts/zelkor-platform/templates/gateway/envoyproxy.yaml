@@ -1,5 +1,8 @@
 {{- include "zelkor-platform.compile" . -}}
-{{- if and .Values.gateway.enabled (eq (include "zelkor-platform.gatewayCreateGatewayClass" . | trim) "true") (eq (include "zelkor-platform.envoyProxyEmit" .) "true") }}
+{{- /* Attached to this release's Gateway (infrastructure.parametersRef), not the GatewayClass:
+     a class-level EnvoyProxy with a fixed envoyService.name gave every other Gateway on the
+     class the same dataplane Service, and the newest one took it over. */}}
+{{- if and .Values.gateway.enabled (eq (include "zelkor-platform.gatewayCreateGateway" . | trim) "true") (eq (include "zelkor-platform.envoyProxyEmit" .) "true") }}
 {{- $ep := .Values.gateway.envoyProxy | default dict -}}
 {{- $svc := $ep.service | default dict -}}
 {{- $svcType := $svc.type | default "" -}}

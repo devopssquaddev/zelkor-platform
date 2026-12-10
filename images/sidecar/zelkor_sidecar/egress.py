@@ -284,6 +284,11 @@ def render_sse(events: List[Tuple[str, str]]) -> bytes:
     return "".join(f"event: {e}\ndata: {d}\n\n" for e, d in events).encode("utf-8")
 
 
+def _run_headers(ctx: RunContext) -> Dict[str, str]:
+    """G5: the run's thread and run id for MCP backends (an approval result returns to the thread)."""
+    return {k: v for k, v in (("x-zelkor-thread-id", ctx.thread_id), ("x-zelkor-run-id", ctx.run_id)) if v}
+
+
 def _clean_headers(headers: Dict[str, str], allowed: Optional[Tuple[str, ...]] = None) -> Dict[str, str]:
     out = {}
     for key, value in headers.items():
@@ -414,6 +419,7 @@ class Egress:
         http = await self.client()
         headers = _clean_headers(dict(request.headers), MCP_PASS_HEADERS)
         headers["authorization"] = ctx.bearer
+        headers.update(_run_headers(ctx))
         runtime_sid = headers.get("mcp-session-id")
         if runtime_sid:
             headers["mcp-session-id"] = await self._upstream_session(http, ctx, runtime_sid)
