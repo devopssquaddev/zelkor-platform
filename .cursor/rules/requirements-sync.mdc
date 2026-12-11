@@ -6,7 +6,7 @@ alwaysApply: true
 # Rule: Requirements & Living Documentation Synchronization
 
 ## 1. Core Mandate
-Never implement a behavioral, architectural, configuration, or API change without updating its governing specification in `internal/plan/` or `internal/requirements/`. Product code and requirements must never drift.
+When a change hits a trigger in §3, update its governing spec in `internal/plan/` or `internal/requirements/` in the same unit of work, so product code and requirements do not drift. Refactors, test-only fixes and typo fixes that change no behavior need no spec edit.
 
 ---
 

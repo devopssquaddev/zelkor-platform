@@ -32,7 +32,7 @@ Always execute git commands in the appropriate repository root:
 Before committing:
 1. Run `git status` and `git diff` to inspect all staged and unstaged changes.
 2. Verify no temporary files, secrets, `.env` files, or KeePass `.kdbx` databases are tracked or staged.
-3. Verify changes pass linter checks (`ReadLints`) and relevant tests.
+3. Run the repo's linters and the tests that cover the change.
 
 ---
 
