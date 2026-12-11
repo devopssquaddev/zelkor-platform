@@ -86,7 +86,7 @@ platform:
           seedCode: true
         image:
           tag: 2.5.10
-          digest: ""
+          digest: "sha256:ad60b6bcc803d69ca941cd1081cbcb6a89283685ede5e9dfa51550c556beb746"
   mTLS:
     enabled: false
 workspace:
@@ -96,21 +96,21 @@ workspace:
     nemo:
       image:
         tag: 2.5.10
-        digest: ""
+        digest: "sha256:6b6f97d499da3d9dcc752036cdbf1281eaa51d1ebbba258092a1e0b064fc2041"
   tools:
     image:
       tag: 2.5.10
-      digest: ""
+      digest: "sha256:398fb8bc9a69ebfefee628ca0440173aff18969bba4d95c0cfb9e13e5129e082"
     sandboxMCP:
       workerImage:
         tag: 2.5.10
-        digest: ""
+        digest: "sha256:7236d2ffd786e664efdca667454727428c2b9a0cdbaaebb820a7df222abac01b"
 workload:
   agents:
     image:
       tag: 2.5.10
-      digest: ""
+      digest: "sha256:84c34535cdddaecd9228f00babf387f103a0db15a00d31c0f1e273c59d2cccd0"
     cli:
       image:
         tag: 2.5.10
-        digest: ""
+        digest: "sha256:c57ab2df9ba499139410e9e6b25941222b38e067c1cbcef6b8dfbdced0d5b65a"
