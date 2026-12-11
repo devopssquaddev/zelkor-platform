@@ -40,7 +40,7 @@ redis:
 
 image:
   repository: ghcr.io/devopssquaddev/zelkor-aegra
-  tag: "2.5.9"
+  tag: "2.5.10"
   digest: ""
   pullPolicy: ""
 
@@ -78,7 +78,7 @@ app:
 sidecar:
   image:
     repository: ghcr.io/devopssquaddev/zelkor-sidecar
-    tag: "2.5.9"
+    tag: "2.5.10"
     digest: ""
     pullPolicy: ""
   # CE-15a-2 perimeter: run the sidecar stateless (in-memory store, no Postgres, no migrate
