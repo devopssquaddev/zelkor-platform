@@ -52,6 +52,22 @@ class UtcStorage(InMemoryStorage):
         self.tasks[task_id]["status"]["message"] = message
 
 
+class CancelAwareBroker(InMemoryBroker):
+    """Remembers canceled task ids when tasks/cancel arrives.
+
+    The worker takes one operation at a time, so the cancel op waits until the run ends; the
+    run's own failure (the sidecar ended it, the next MCP call fails) must already know.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.canceled: set[str] = set()
+
+    async def cancel_task(self, params):
+        self.canceled.add(params["id"])
+        await super().cancel_task(params)
+
+
 @dataclass
 class LoggingWorker(AgentWorker):
     """fasta2a fails the task with no status message; log the cause and hand it to the caller.
@@ -63,13 +79,19 @@ class LoggingWorker(AgentWorker):
     failures: dict[str, str] = field(default_factory=dict)
 
     async def run_task(self, params):
+        canceled = getattr(self.broker, "canceled", set())
         try:
             await super().run_task(params)
         except Exception as exc:
             reason = f"{type(exc).__name__}: {str(exc)[:300]}"
-            logger.error("task failed: %s", reason)
+            if params["id"] in canceled:
+                logger.info("task canceled: %s", reason)
+            else:
+                logger.error("task failed: %s", reason)
             self.failures[params["id"]] = reason
             raise
+        finally:
+            canceled.discard(params["id"])
 
     async def _end_stream(self, task_id, context_id, state):
         reason = self.failures.pop(task_id, None)
@@ -101,7 +123,7 @@ def build_app():
     model = OpenAIChatModel(spec.model, provider=OpenAIProvider(base_url=spec.llm_base_url, api_key="via-sidecar"))
     agent = Agent(model, name=spec.name, instructions=spec.instructions or None,
                   toolsets=[MCPToolset(spec.mcp_url)])
-    storage, broker = UtcStorage(), InMemoryBroker()
+    storage, broker = UtcStorage(), CancelAwareBroker()
     worker = LoggingWorker(agent=agent, broker=broker, storage=storage)
     return agent_to_a2a(agent, name=spec.name, url=f"http://{HOST}:{PORT}", storage=storage, broker=broker,
                         lifespan=partial(run_scoped_lifespan, worker=worker))

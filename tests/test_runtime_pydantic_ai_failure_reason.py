@@ -73,3 +73,44 @@ def test_failed_task_carries_the_cause():
     assert "exceeded max retries" in _status_text(stored["status"]), stored["status"]
     final = [e for e in seen if "status_update" in str(e)]
     assert final and "exceeded max retries" in str(final[-1]), seen
+
+
+def test_canceled_task_is_logged_as_cancel_not_error(caplog):
+    """The sidecar cancels over A2A, then the run ends and the next MCP call fails. That failure
+    is the cancel the caller asked for: INFO, not ERROR (the window sweep flags ERROR)."""
+
+    def model(messages, info):
+        raise RuntimeError("MCPError: no active run")
+
+    async def go():
+        storage, broker = zelkor_runtime.UtcStorage(), zelkor_runtime.CancelAwareBroker()
+        worker = zelkor_runtime.LoggingWorker(agent=Agent(FunctionModel(model)), broker=broker, storage=storage)
+        message = {"role": "user", "kind": "message", "message_id": "m1",
+                   "parts": [{"kind": "text", "text": "hi"}]}
+        async with broker:
+            task = await storage.submit_task("ctx-1", message)
+            broker.canceled.add(task["id"])  # what cancel_task records before queueing the op
+            with pytest.raises(Exception):
+                await worker.run_task({"id": task["id"], "context_id": "ctx-1", "message": message})
+
+    with caplog.at_level("INFO", logger="zelkor-runtime-pydantic-ai"):
+        asyncio.run(go())
+    levels = {(r.levelname, r.getMessage().split(":")[0]) for r in caplog.records
+              if r.name == "zelkor-runtime-pydantic-ai"}
+    assert ("INFO", "task canceled") in levels, levels
+    assert not any(lvl == "ERROR" for lvl, _ in levels), levels
+
+
+def test_cancel_task_records_the_id_before_the_worker_sees_it():
+    # fasta2a's stream has no buffer: the cancel op waits until the worker (busy with the run) reads it.
+    async def go():
+        broker = zelkor_runtime.CancelAwareBroker()
+        async with broker:
+            pending = asyncio.create_task(broker.cancel_task({"id": "t-1"}))
+            await asyncio.sleep(0.05)
+            assert not pending.done()
+            seen = set(broker.canceled)
+            pending.cancel()
+            return seen
+
+    assert "t-1" in asyncio.run(go())
