@@ -102,14 +102,27 @@ spec:
         {{- /* Patch only ports the Gateway has: a strategic-merge entry for a missing port adds an
              unnamed port and the Service is rejected (no dataplane at all). HTTPS needs TLS on. */}}
         {{- $npHttps := and $np.https .Values.gateway.tls.enabled }}
-        {{- if or $np.http $npHttps }}
-        {{- if not (has $svcType (list "NodePort" "LoadBalancer")) }}
+        {{- if and (or $np.http $npHttps) (not (has $svcType (list "NodePort" "LoadBalancer"))) }}
         {{- fail "gateway.envoyProxy.service.nodePorts needs service.type NodePort or LoadBalancer" }}
         {{- end }}
+        {{- /* Keep the ClusterIP: agent pods without DNS pin it in hostAliases at creation. When EG
+             recreates the Service (e.g. the EnvoyProxy moved from the GatewayClass to the Gateway),
+             it asks for the same IP. Explicit value, else the live Service's (empty without a cluster). */}}
+        {{- $clusterIP := $svc.clusterIP | default "" }}
+        {{- if not $clusterIP }}
+        {{- $live := lookup "v1" "Service" "envoy-gateway-system" (include "zelkor-platform.envoyDataplaneServiceName" .) }}
+        {{- $liveIP := ((($live | default dict).spec) | default dict).clusterIP | default "" }}
+        {{- if ne $liveIP "None" }}{{- $clusterIP = $liveIP }}{{- end }}
+        {{- end }}
+        {{- if or $np.http $npHttps $clusterIP }}
         patch:
           type: StrategicMerge
           value:
             spec:
+              {{- if $clusterIP }}
+              clusterIP: {{ $clusterIP | quote }}
+              {{- end }}
+              {{- if or $np.http $npHttps }}
               ports:
                 {{- if $np.http }}
                 - port: 80
@@ -119,6 +132,7 @@ spec:
                 - port: {{ int (.Values.gateway.tls.port | default 443) }}
                   nodePort: {{ int $np.https }}
                 {{- end }}
+              {{- end }}
         {{- end }}
       {{- if $ha }}
       envoyHpa:

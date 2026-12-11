@@ -789,6 +789,9 @@ gateway:
     service:
       type: ''
       name: ''
+      # Dataplane ClusterIP. Agent pods without DNS pin it in hostAliases, so it must not change.
+      # Empty: an upgrade reuses the live Service's ClusterIP (Helm lookup). Set it for helm template / GitOps.
+      clusterIP: ''
       # Fixed node ports for the Envoy dataplane Service (type NodePort or LoadBalancer only).
       # 0 = let Kubernetes pick. Kind local profiles pin these to match kind-config.yaml.
       nodePorts:
