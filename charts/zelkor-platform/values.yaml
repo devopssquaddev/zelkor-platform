@@ -22,7 +22,7 @@ perimeter:
 # V2 intent API: platform.*, workspace.*, workload.* (compiled to internal templates at render).
 # Substrate keys (postgresql, gateway, databases, security.sandbox, …) stay at the root.
 #
-# First-party images published as ghcr.io/devopssquaddev/zelkor-*:2.5.9 (Chart.yaml appVersion). Kind inherits these tags; IMAGE_TAG=dev is opt-in.
+# First-party images published as ghcr.io/devopssquaddev/zelkor-*:2.5.10 (Chart.yaml appVersion). Kind inherits these tags; IMAGE_TAG=dev is opt-in.
 
 global:
   tier: oss
@@ -50,6 +50,9 @@ platform:
       - tenant_id
       - org_id
       - sub
+      # Extra JWT claims copied to headers on the MCP route (X-Zelkor-Claim-<claim>), e.g. [email] so an
+      # approval service can tell an approver known only by e-mail from the requester. Not used for tenancy.
+      forwardClaims: []
       localSigning:
         enabled: false
         seedTenant: ''
@@ -112,7 +115,7 @@ platform:
           sampling: 0.1
         image:
           repository: ghcr.io/devopssquaddev/zelkor-langfuse-seed
-          tag: 2.5.9
+          tag: 2.5.10
           digest: ''
       extraProjects: []
       nextauthUrl: ''
@@ -256,7 +259,7 @@ workspace:
       replicaCount: 1
       image:
         repository: ghcr.io/devopssquaddev/zelkor-guardrails
-        tag: 2.5.9
+        tag: 2.5.10
         digest: ''
       configsDir: "/etc/nemoguardrails/configs"
       defaultConfigId: content_safety
@@ -331,6 +334,15 @@ workspace:
     #       - {action: Allow, methods: [GET], path: /repos/}
     #       - {action: Allow, path: {type: RegularExpression, value: "^/orgs/[^/]+/issues$"}}
     httpApis: []
+    # G5 socket: route the listed MCP backends ("*" = all) through an MCP proxy Service in the
+    # release namespace, at /mcp/<backend> (Zelkor Pro approvals, or your own MCP firewall /
+    # DLP / audit proxy). The proxy reads the real addresses and credential Secret names from
+    # the contract key MCP_BACKEND_UPSTREAMS, and its pods need the zelkor.io/mcp-extra label
+    # (default-deny ingress). Empty service = off.
+    interpose:
+      service: ''
+      port: 0
+      backends: []
     # CE-9: tool policy for natives and extras. deny uses agent-visible names
     # ("object__delete", "object__write*", "qdrant__*"); enforced at Envoy and mirrored
     # by native backends. MCP readOnlyHint/destructiveHint are never trusted.
@@ -341,7 +353,7 @@ workspace:
         callsPerMinute: 60
     image:
       repository: ghcr.io/devopssquaddev/zelkor-mcp
-      tag: 2.5.9
+      tag: 2.5.10
       digest: ''
     postgresMCP:
       enabled: true
@@ -466,7 +478,7 @@ workspace:
       strictIsolation: false
       workerImage:
         repository: ghcr.io/devopssquaddev/zelkor-sandbox-worker
-        tag: 2.5.9
+        tag: 2.5.10
         digest: ''
       resources:
         requests:
@@ -598,12 +610,12 @@ workload:
       enabled: false
     image:
       repository: ghcr.io/devopssquaddev/zelkor-aegra
-      tag: 2.5.9
+      tag: 2.5.10
       digest: ''
     cli:
       image:
         repository: ghcr.io/devopssquaddev/zelkor-aegra-cli
-        tag: 2.5.9
+        tag: 2.5.10
         digest: ''
     resources:
       requests:
@@ -777,6 +789,9 @@ gateway:
     service:
       type: ''
       name: ''
+      # Dataplane ClusterIP. Agent pods without DNS pin it in hostAliases, so it must not change.
+      # Empty: an upgrade reuses the live Service's ClusterIP (Helm lookup). Set it for helm template / GitOps.
+      clusterIP: ''
       # Fixed node ports for the Envoy dataplane Service (type NodePort or LoadBalancer only).
       # 0 = let Kubernetes pick. Kind local profiles pin these to match kind-config.yaml.
       nodePorts:

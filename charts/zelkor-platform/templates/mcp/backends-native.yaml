@@ -4,6 +4,7 @@
 {{- if eq $refKind "Backend" }}
 {{- $root := . -}}
 {{- $natives := include "zelkor-platform.mcpNativeBackends" . | fromJsonArray -}}
+{{- $ip := include "zelkor-platform.mcpInterpose" . | fromJson -}}
 {{- range $i, $nb := $natives }}
 {{- if $i }}
 ---
@@ -19,8 +20,13 @@ metadata:
 spec:
   endpoints:
     - fqdn:
+        {{- if has $nb.name ($ip.backends | default list) }}
+        hostname: {{ $ip.host }}
+        port: {{ $ip.port }}
+        {{- else }}
         hostname: {{ $nb.hostname }}
         port: 8080
+        {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

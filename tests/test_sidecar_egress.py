@@ -107,6 +107,17 @@ def test_mcp_bearer_is_the_run_jwt_and_identity_headers_are_stripped():
     assert "x-tenant-id" not in sent and "x-zelkor-langfuse-user-id" not in sent
 
 
+def test_mcp_carries_the_run_thread_and_run_id_not_the_runtime_values():
+    up = Upstream()
+    client, slot = _egress(up, tool_prefixes=("postgres",))
+    _activate(slot)
+    client.post("/run/active/mcp", json=_rpc("tools/list"),
+                headers={"x-zelkor-thread-id": "someone-elses-thread", "x-zelkor-run-id": "forged"})
+    sent = up.requests[-1].headers
+    assert sent["x-zelkor-thread-id"] == "t1"
+    assert sent["x-zelkor-run-id"] == "r1"
+
+
 def test_tools_list_is_filtered_to_scope_and_empty_scope_is_none():
     client, slot = _egress(Upstream(), tool_prefixes=("postgres",))
     _activate(slot)
@@ -464,7 +475,10 @@ def test_mcp_requests_carry_the_run_trace_context():
     assert f"{root.context.span_id:016x}" in listed["traceparent"]
     assert f"{tool.context.span_id:016x}" in called["traceparent"]
     assert f"{root.context.trace_id:032x}" in called["traceparent"]
-    assert not [h for h in called if h.startswith("x-zelkor-") or h == "baggage"], dict(called)
+    # only the G5 run headers; no identity or Langfuse headers, no baggage
+    run_headers = {"x-zelkor-thread-id", "x-zelkor-run-id"}
+    assert not [h for h in called if (h.startswith("x-zelkor-") and h not in run_headers) or h == "baggage"], \
+        dict(called)
 
 
 def _traced_egress(upstream):

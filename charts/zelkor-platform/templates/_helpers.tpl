@@ -269,6 +269,7 @@ true
 {{- end -}}
 {{- include "zelkor-platform.compile.mcpExtraBackends" . -}}
 {{- include "zelkor-platform.compile.objectMCP" . -}}
+{{- include "zelkor-platform.compile.mcpInterpose" . -}}
 {{- include "zelkor-platform.compile.httpApis" . -}}
 {{- end }}
 

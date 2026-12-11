@@ -112,7 +112,7 @@ def test_call_tool_session_error_is_tool_text(monkeypatch):
     import mcp_inject
 
     @asynccontextmanager
-    async def boom(_bearer):
+    async def boom(_bearer, _headers=None):
         raise RuntimeError("Session terminated")
         yield None
 
@@ -141,7 +141,7 @@ def test_call_tool_reuses_run_session(monkeypatch):
             return SimpleNamespace(isError=False, content=[SimpleNamespace(text=name)])
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         yield Sess()
 
     async def two():
@@ -177,7 +177,7 @@ def test_call_tool_opens_session_after_identity(monkeypatch):
             return SimpleNamespace(isError=False, content=[SimpleNamespace(text=name)])
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         assert _bearer == "Bearer jwt"
         yield Sess()
 
@@ -210,7 +210,7 @@ def test_call_tool_uses_session(monkeypatch):
             return SimpleNamespace(isError=False, content=[SimpleNamespace(text="ok")])
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         yield Sess()
 
     monkeypatch.setenv("MCP_URL", "http://zelkor-platform-mcp/mcp")
@@ -244,7 +244,7 @@ def test_call_tool_records_object_write_span(monkeypatch):
             return SimpleNamespace(isError=False, content=[SimpleNamespace(text='{"size": 12}')])
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         yield Sess()
 
     monkeypatch.setenv("MCP_URL", "http://zelkor-platform-mcp/mcp")
@@ -288,7 +288,7 @@ def test_call_tool_timeout_is_error_text(monkeypatch):
             raise AssertionError("should have timed out")
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         yield Sess()
 
     monkeypatch.setenv("MCP_URL", "http://zelkor-platform-mcp/mcp")
@@ -314,7 +314,7 @@ def test_mcp_rpc_debug_has_id_not_args(monkeypatch, caplog):
             return SimpleNamespace(isError=False, content=[SimpleNamespace(text="ok")])
 
     @asynccontextmanager
-    async def fake_session(_bearer):
+    async def fake_session(_bearer, _headers=None):
         yield Sess()
 
     monkeypatch.setenv("MCP_URL", "http://zelkor-platform-mcp/mcp")

@@ -7,7 +7,7 @@ updated whenever component pins change (see
 `internal/plan/component_compatibility_matrix.md` for the authoritative pin
 inventory; the CE-8a image scan SBOM is the exhaustive transitive list).
 
-**As of CE `2.5.9`** (2026-12-09).
+**As of CE `2.5.10`** (2026-12-11).
 
 ## Distribution paths
 
@@ -96,3 +96,4 @@ inventory; the CE-8a image scan SBOM is the exhaustive transitive list).
 | 2026-11-23 | CE `2.5.7`: no third-party image or chart pin changes (first-party Python floors: PyJWT `>=2.15.0`, starlette `>=1.3.1`, anyio `>=4.14.2`). |
 | 2026-12-08 | CE `2.5.8`: no third-party image or chart pin changes. |
 | 2026-12-09 | CE `2.5.9`: no third-party image or chart pin changes. |
+| 2026-12-11 | CE `2.5.10`: no third-party image or chart pin changes. |

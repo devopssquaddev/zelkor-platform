@@ -30,6 +30,12 @@ data:
   {{- range (.Values.mcp.extraBackends | default list) }}{{- $backends = append $backends .name -}}{{- end }}
   {{- /* MCP tool prefixes this install routes (natives + registered extras). */}}
   MCP_BACKENDS: {{ join "," $backends | quote }}
+  {{- $ups := include "zelkor-platform.mcpBackendUpstreams" . }}
+  {{- if ne $ups "[]" }}
+  {{- /* G5: real address + credential location of each backend behind workspace.tools.interpose. */}}
+  MCP_INTERPOSE_SERVICE: {{ (include "zelkor-platform.mcpInterpose" . | fromJson).host | quote }}
+  MCP_BACKEND_UPSTREAMS: {{ $ups | quote }}
+  {{- end }}
   {{- end }}
   {{- $apis := list -}}
   {{- range (.Values.__httpApis | default "[]" | fromJsonArray) }}{{- $apis = append $apis .name -}}{{- end }}

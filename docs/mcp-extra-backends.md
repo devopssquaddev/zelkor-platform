@@ -117,6 +117,25 @@ workspace:
 
 See [Tool policy](reference/mcp-tools.md#tool-policy). The per-tenant rate limit applies to native tools only, not to extras.
 
+## Route backends through an MCP proxy
+
+`workspace.tools.interpose` sends the calls for chosen backends through one MCP proxy Service of yours (an approval gate, firewall, DLP or audit proxy) instead of straight to the backend. The gateway still checks the JWT and `policy.deny` first.
+
+```yaml
+workspace:
+  tools:
+    interpose:
+      service: mcp-proxy        # Service in the release namespace
+      port: 8000
+      backends: [acme]          # native or extra names, or ["*"]
+```
+
+- The gateway calls `http://mcp-proxy:8000/mcp/<backend>` with the caller's `X-Zelkor-Claim-Sub`, `X-Tenant-ID`, `x-zelkor-thread-id` and `x-zelkor-run-id`. Tool names arrive without the `<backend>__` prefix.
+- The caller's e-mail comes as `X-Zelkor-Claim-email` when you set `platform.tenants.jwt.forwardClaims: [email]` (an approval proxy uses it to tell an approver known only by e-mail from the requester). The gateway sets these claim headers from the verified token; a client cannot send its own.
+- The proxy finds each backend's real URL, and the Secret that holds its `apiKey`, in the `MCP_BACKEND_UPSTREAMS` key of the `zelkor-platform-contract` ConfigMap. The gateway sends no backend credential to the proxy.
+- Label the proxy pods `zelkor.io/mcp-extra: "true"`, or the platform's default-deny NetworkPolicy blocks the gateway.
+- If the proxy is down, its backends drop out of `tools/list` and their calls fail; other backends keep working.
+
 ## Match agent `tools.json` before deploy
 
 If your project lists MCP servers in `tools.json`, **`zelkor deploy` compares names** with `workspace.tools.extraBackends` on the platform release. On mismatch it exits non-zero and prints a GitOps snippet — it does **not** patch the platform chart for you.

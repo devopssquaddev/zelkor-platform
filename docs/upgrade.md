@@ -45,6 +45,26 @@ This guide explains how to safely upgrade the Zelkor platform Helm chart to a ne
      --wait
    ```
 
+## Gateway address
+
+Agents without DNS reach the gateway by its dataplane ClusterIP, written into each pod at creation. An upgrade keeps that IP: the chart reads the live Envoy dataplane Service (Helm `lookup`) and asks Envoy Gateway for the same IP if it recreates the Service.
+
+`lookup` does not run under `helm template`, Argo CD or Flux. There, pin the IP once:
+
+```bash
+kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-namespace=zelkor \
+  -o jsonpath='{.items[0].spec.clusterIP}'
+```
+
+```yaml
+gateway:
+  envoyProxy:
+    service:
+      clusterIP: 10.96.20.30   # the value printed above
+```
+
+If the IP changed anyway (a rollback to a release older than 2.5.10, a deleted Service), `zelkor verify --hosts` names the stale pods; restart their Deployments.
+
 ## Rolling Back
 
 If an upgrade fails or introduces instability, you can easily roll back to the previous Helm release revision:
