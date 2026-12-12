@@ -64,14 +64,14 @@ helm upgrade --install k8s-mcp oci://ghcr.io/containers/charts/kubernetes-mcp-se
   -n zelkor -f examples/armored-agents/holmesgpt/platform/k8s-mcp-values.yaml
 ```
 
-Then install the Pro umbrella with `platform/pro-values.yaml` (fill the Alertmanager URL, confirm-page host, OIDC and resume settings) and apply `platform/aiteam.yaml` for HolmesGPT's budget. Every write tool HolmesGPT may use has an `Ask` rule.
+Then install the Pro umbrella with `platform/pro-values.yaml` (fill the Alertmanager URL, confirm-page host, OIDC and resume settings) and apply `platform/aiteam.yaml` for HolmesGPT's budget. Every write tool HolmesGPT may use has an `Ask` rule. Moving an existing CE release onto the umbrella with `helm upgrade` does not install CRDs: apply `charts/zelkor-pro/crds/` from the Pro chart first.
 
 ## 3. Deploy and ask
 
 Set `HOLMES_KUBE_APIS`, `HOLMES_WRITE_BACKEND` (`k8s`, or empty for read-only) and `HOLMES_MODEL` in `values.yaml`, then:
 
 ```bash
-zelkor deploy -f examples/armored-agents/holmesgpt/values.yaml
+zelkor deploy -f examples/armored-agents/holmesgpt/values.yaml   # Pro: add --platform-chart <zelkor-pro chart>
 zelkor run --graph-id holmesgpt --input "Why is the checkout deployment in shop not ready?"
 ```
 
@@ -96,6 +96,15 @@ Send `conversation_id` to continue. After the approval, the outcome lands on the
 
 ## What Zelkor adds
 
-`graph.py` runs one HolmesGPT turn per run with the upstream library (`Config` → `build_chat_messages` → `call`) in its own venv: HolmesGPT 0.49.0 pins its own FastAPI and MCP versions and declares Python `<3.14`; it is installed with `--ignore-requires-python` on the Aegra image's 3.14 and runs there unchanged. Built-in toolsets are off except `kubernetes/core` and `kubernetes/logs` (no `bash`, no internet). The MCP toolset sees only the four gated write tools and carries the run's JWT and thread id, so an approval's outcome returns to this thread. `kube_relay.py` serves each relay on loopback and adds the agent's gateway key; the subprocess gets only the gateway key and a credential-free kubeconfig. HolmesGPT's own tool approval stays off.
+`graph.py` runs one HolmesGPT turn per run with the upstream library (`Config` → `build_chat_messages` → `call`) in its own venv: HolmesGPT 0.49.0 pins its own FastAPI and MCP versions and declares Python `<3.14`; it is installed with `--ignore-requires-python` on the Aegra image's 3.14 and runs there unchanged.
 
-Limits: HolmesGPT's inner LLM and tool calls appear in Langfuse as the graph step and the gateway's calls, not as one span per tool. Upstream: [robusta-dev/holmesgpt](https://github.com/robusta-dev/holmesgpt) `0.49.0`, Apache-2.0 (`/app/LICENSE.holmesgpt`).
+| Wrap rule | Why |
+| :--- | :--- |
+| Built-in toolsets off except `kubernetes/core` and `kubernetes/logs` | No `bash`, no internet |
+| MCP toolset limited to the four gated write tools, with the run's JWT and thread id | An approval's outcome returns to this thread |
+| A turn whose input is an approval outcome gets no write tools | It reports or verifies with `kubectl`; a denied change is never retried |
+| `kube_relay.py` serves each relay on loopback and adds the agent's gateway key | The pod holds no cluster credential and no ServiceAccount token (`automountServiceAccountToken: false`) |
+| LLM requests are reduced to plain OpenAI messages; earlier turns reach the model as question and answer | The guardrails hop accepts only OpenAI fields and keeps only the current turn's tool messages |
+| HolmesGPT's own tool approval stays off | Zelkor approvals are the enforcement point |
+
+Limits: HolmesGPT's inner LLM and tool calls appear in Langfuse as the graph step, not as one span per tool. The Kubernetes MCP Service must be named `k8s` (the extra backend's name); `k8s-mcp-values.yaml` sets it. Upstream: [robusta-dev/holmesgpt](https://github.com/robusta-dev/holmesgpt) `0.49.0`, Apache-2.0 (`/app/LICENSE.holmesgpt`).
