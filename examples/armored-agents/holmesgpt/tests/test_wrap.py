@@ -136,3 +136,29 @@ def test_graph_compiles_with_the_state_schema(monkeypatch):
     import graph
 
     assert "holmes" in graph.graph().get_graph().nodes
+
+
+def test_cache_hints_are_dropped_for_the_gateway():
+    # HolmesGPT always asks LiteLLM for Anthropic cache_control markers; the gateway path rejects them.
+    seen = {}
+
+    def completion(**kw):
+        seen.update(kw)
+        return "ok"
+
+    assert holmes_turn.without_cache_hints(completion)(model="openai/m", messages=[],
+                                                       cache_control_injection_points=[{"index": -1}]) == "ok"
+    assert seen == {"model": "openai/m", "messages": []}
+
+
+def test_chat_answer_surfaces_a_failed_run():
+    chat_api = pytest.importorskip("chat_api")
+    ok = chat_api.answer({"messages": [{"type": "human", "content": "q"},
+                                       {"type": "ai", "content": "fine", "additional_kwargs": {"holmes_tool_calls": [1]}}],
+                          "holmes_history": [{"role": "user"}]}, "t1")
+    assert ok == {"analysis": "fine", "conversation_history": [{"role": "user"}], "tool_calls": [1], "conversation_id": "t1"}
+    with pytest.raises(chat_api.HTTPException) as e:
+        chat_api.answer({"__error__": {"error": "RuntimeError", "message": "HolmesGPT turn failed"}}, "t1")
+    assert e.value.status_code == 502 and "HolmesGPT turn failed" in e.value.detail
+    with pytest.raises(chat_api.HTTPException):  # no new answer from HolmesGPT on the thread
+        chat_api.answer({"messages": [{"type": "human", "content": "q"}]}, "t1")

@@ -36,6 +36,15 @@ def mcp_servers(write: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def without_cache_hints(completion: Any) -> Any:
+    """Drop LiteLLM's cache_control injection (Anthropic prompt caching), which HolmesGPT requests for every
+    non-Gemini model: the gateway's OpenAI-compatible path (NeMo intercept) rejects the extra field."""
+    def call(*args: Any, **kwargs: Any) -> Any:
+        kwargs.pop("cache_control_injection_points", None)
+        return completion(*args, **kwargs)
+    return call
+
+
 def turn_output(result: Any) -> dict[str, Any]:
     calls = [{"tool_name": c.tool_name, "status": str(getattr(c.result.status, "value", c.result.status))}
              for c in (result.tool_calls or [])]
@@ -45,6 +54,9 @@ def turn_output(result: Any) -> dict[str, Any]:
 def main() -> int:
     logging.basicConfig(level=os.getenv("ZELKOR_LOG_LEVEL", "INFO"), stream=sys.stderr)
     req = json.load(sys.stdin)
+    import litellm
+
+    litellm.completion = without_cache_hints(litellm.completion)
     from holmes.config import Config
     from holmes.core.conversations import build_chat_messages
     from holmes.core.tools import ToolsetTag

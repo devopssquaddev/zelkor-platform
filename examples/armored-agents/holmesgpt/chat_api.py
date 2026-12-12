@@ -51,8 +51,17 @@ async def chat(request: Request) -> dict[str, Any]:
     if r.status_code == 404:
         raise HTTPException(404, "conversation not found")
     r.raise_for_status()
-    values = r.json() or {}
+    return answer(r.json() or {}, thread_id)
+
+
+def answer(values: dict[str, Any], thread_id: str) -> dict[str, Any]:
+    """HolmesGPT's ChatResponse from the run's final state. runs/wait answers 200 for a failed run too."""
+    err = values.get("__error__")
+    if err:
+        raise HTTPException(502, f"HolmesGPT run failed: {err.get('message') if isinstance(err, dict) else err}")
     last = (values.get("messages") or [{}])[-1]
+    if last.get("type") != "ai":
+        raise HTTPException(502, "HolmesGPT run ended without an answer")
     return {
         "analysis": last.get("content", ""),
         "conversation_history": values.get("holmes_history") or [],
