@@ -1971,13 +1971,14 @@ def test_discovered_worker_values_reference_the_consumer_key():
     assert "consumerKey" not in platform
 
 
-def _contract_runner(configmaps: dict[str, dict], values: str = "", aegra_env: list | None = None):
+def _contract_runner(configmaps: dict[str, dict], values: str = "", aegra_env: list | None = None,
+                     chart: str = "zelkor-platform-2.5.0"):
     """Platform discovery mock: helm values, named ConfigMaps (contract, tenant-jwt), optional Aegra."""
 
     def runner(argv, **_kwargs):
         stdout, rc = "", 0
         if "helm" in argv and "list" in argv:
-            stdout = json.dumps([{"name": "zelkor-platform", "chart": "zelkor-platform-2.5.0", "status": "deployed"}])
+            stdout = json.dumps([{"name": "zelkor-platform", "chart": chart, "status": "deployed"}])
         elif "helm" in argv and "get" in argv and "values" in argv:
             stdout = values
         elif "get" in argv and "configmap" in argv:
@@ -2025,6 +2026,24 @@ def test_discover_reads_the_platform_contract_not_aegra_or_user_values():
     assert info.jwt_tenant_claims == ["org_id"]
     assert auth_values(info)["jwksConfigMap"] == "corp-jwks"
     assert auth_values(info)["orgMappings"] == {"acme": "tenant-a"}
+
+
+def test_discover_finds_ce_inside_the_pro_umbrella():
+    # Zelkor Pro installs CE as the subchart of one release: CE values sit under zelkor-platform:.
+    from zelkor.main import discover_platform
+
+    import yaml
+
+    values = yaml.safe_dump({"global": {"imagePullSecrets": [{"name": "ghcr-pro"}]}, "pro": {"approvals": {}},
+                             "zelkor-platform": {"workspace": {"tools": {"httpApis": [{"name": "kube-local"}]},
+                                                               "models": {"virtualModels": [{"name": "v"}]}}}})
+    info = discover_platform(Env(name="prod", kube_context="k3s", namespace="zelkor"),
+                             runner=_contract_runner({"zelkor-platform-contract": {"CONTRACT_VERSION": "v2.1"}},
+                                                     values=values, chart="zelkor-pro-0.1.0"))
+    assert info.release == "zelkor-platform"
+    assert info.http_apis == ["kube-local"]
+    assert info.helm_values["workspace"]["models"]["virtualModels"] == [{"name": "v"}]
+    assert info.image_pull_secrets == [{"name": "ghcr-pro"}]
 
 
 def test_discover_remote_jwks_hands_the_agent_the_uri_not_a_missing_configmap():

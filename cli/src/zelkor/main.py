@@ -271,11 +271,14 @@ def discover_platform(env: Env, runner: Optional[RunFn] = None) -> PlatformInfo:
         timeout=KUBE_RUN_TIMEOUT_SEC,
     )
     releases = json.loads(listed.stdout or "[]")
+    umbrella = False
     for rel in releases:
         chart = str(rel.get("chart") or "")
-        if chart.startswith("zelkor-platform"):
+        # Zelkor Pro: one release, CE as its zelkor-platform subchart (same object names).
+        if chart.startswith("zelkor-platform") or chart.startswith("zelkor-pro-"):
             info.release = str(rel.get("name") or "")
             info.chart_version = chart.split("-")[-1] if "-" in chart else chart
+            umbrella = chart.startswith("zelkor-pro-")
             break
     if not info.release:
         raise RuntimeError("zelkor-platform Helm release not found in this env")
@@ -287,6 +290,8 @@ def discover_platform(env: Env, runner: Optional[RunFn] = None) -> PlatformInfo:
         timeout=KUBE_RUN_TIMEOUT_SEC,
     )
     values = yaml.safe_load(values_raw.stdout or "") or {}
+    if umbrella and isinstance(values, dict):
+        values = {**(values.get("zelkor-platform") or {}), "global": values.get("global") or {}}
     if isinstance(values, dict):
         info.helm_values = values
     info.image_pull_secrets = list((values.get("global") or {}).get("imagePullSecrets") or [])
@@ -2067,7 +2072,7 @@ def cmd_status(env: Env, runner: Optional[RunFn] = None, agent_namespace: str = 
             continue
         if "zelkor-agent" in chart or str(rel.get("name") or "").endswith("zelkor-agent"):
             print(f"  {rel.get('name')}  {ns}  {chart}  {rel.get('status')}")
-        if chart.startswith("zelkor-platform"):
+        if chart.startswith("zelkor-platform") or chart.startswith("zelkor-pro-"):
             print(f"  {rel.get('name')}  {ns}  {chart}  {rel.get('status')}")
     routes = _run(
         ["kubectl", "--request-timeout", KUBE_REQUEST_TIMEOUT, "--context", env.kube_context, "get", "httproute", "-A", "-o", "json"]

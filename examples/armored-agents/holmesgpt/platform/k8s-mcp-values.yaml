@@ -1,5 +1,6 @@
 # containers/kubernetes-mcp-server v0.2.0 (oci://ghcr.io/containers/charts/kubernetes-mcp-server).
 # Its ServiceAccount may write only in the target namespace(s); Secrets are refused; no exec/run.
+fullnameOverride: k8s   # CE routes extra backend `k8s` to the Service named k8s
 ingress:
   enabled: false
 podLabels:

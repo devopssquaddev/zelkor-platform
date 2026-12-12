@@ -19,7 +19,7 @@ zelkor-platform:
             - {action: Allow, methods: [GET]}
       extraBackends:
         - name: k8s
-          service: {name: k8s-mcp-kubernetes-mcp-server, port: 8080}
+          service: {name: k8s, port: 8080}
       interpose:
         service: zelkor-platform-approvals   # <release>-approvals
         port: 8000
