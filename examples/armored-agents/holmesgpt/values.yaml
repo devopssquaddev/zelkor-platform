@@ -1,5 +1,6 @@
 graphId: holmesgpt
 runtimeClassName: gvisor
+automountServiceAccountToken: false
 aegraConfig: ""
 
 image:

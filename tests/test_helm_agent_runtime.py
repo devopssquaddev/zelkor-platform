@@ -221,3 +221,10 @@ def test_http_apis_require_platform_release():
     r = _helm_agent(*PERIMETER, "--set", "platform.httpApis[0]=github", "--set", "platform.releaseName=",
                     "--set", "auth.jwksUri=https://issuer.example/jwks")
     assert r.returncode != 0 and "platform.httpApis needs platform.releaseName" in r.stderr
+
+
+
+def test_service_account_token_mount_is_opt_out():
+    # Default unchanged (token mounted); agents that reach the cluster only through relays turn it off.
+    assert "automountServiceAccountToken" not in _deploy()
+    assert _deploy("--set", "automountServiceAccountToken=false")["automountServiceAccountToken"] is False

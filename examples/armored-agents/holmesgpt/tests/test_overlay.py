@@ -52,7 +52,7 @@ def test_agent_runs_on_gvisor_with_no_cluster_credential():
     dep = _agent()
     spec = dep["spec"]["template"]["spec"]
     assert spec["runtimeClassName"] == "gvisor"
-    assert spec.get("automountServiceAccountToken") is False or spec.get("serviceAccountName") in (None, "default")
+    assert spec["automountServiceAccountToken"] is False  # no Kubernetes token either: reads go through the relay
     env = _env(dep)
     assert env["AI_GATEWAY_URL"] == "http://zp-ai-gateway:80/v1"  # kube relays are derived from it
     assert env["ZELKOR_GRAPH_ID"] == "holmesgpt"
