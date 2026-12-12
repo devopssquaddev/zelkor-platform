@@ -1793,7 +1793,7 @@ Only NeMo's own key opens the provider route on its separate hostname, so the by
 {{- end }}
 
 {{- define "zelkor-platform.aiGatewayDeveloperSecret" -}}
-{{- /* Developer keys (dev-<name>): accepted on the AI gateway route only, unlike the consumer Secret. */ -}}
+{{- /* Developer keys (dev-<name>): accepted on the AI gateway route, and on relays that list them (R2). */ -}}
 {{- printf "%s-ai-gateway-developers" (include "zelkor-platform.fullname" .) -}}
 {{- end }}
 

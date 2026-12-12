@@ -1541,8 +1541,9 @@ def cmd_key(env: Env, action: str, name: str, *, platform_chart: Optional[Path],
             runner: Optional[RunFn] = None) -> int:
     """Developer gateway keys (client id dev-<name>): create (idempotent, prints the key), list, revoke.
 
-    The keys live in the platform's developer Secret, which only the AI gateway route accepts. Rotate
-    with revoke + create (a removed key is gone from the Secret, so create generates a new one).
+    The keys live in the platform's developer Secret. The AI gateway route accepts them, and so do relays
+    (workspace.tools.httpApis) whose consumers list them. Rotate with revoke + create (a removed key is
+    gone from the Secret, so create generates a new one).
     """
     info = discover_platform(env, runner=runner)
     models = _mapping(_mapping(info.helm_values.get("workspace")).get("models"))
