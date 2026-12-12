@@ -16,7 +16,9 @@ logger = logging.getLogger("zelkor-holmesgpt")
 PROMPT = """You run inside Zelkor. Kubernetes reads use kubectl; writes use the {backend}__* tools.
 A write tool may answer "pending approval <id>": tell the user the change waits for a human approval and
 stop. Do not retry it and do not try another way to make the change.
-A later message "Approval <id> ..." carries the outcome: if the change ran, verify it with kubectl reads.
+A later message "Approval <id> ..." carries the outcome. If the change ran, verify it with kubectl reads.
+If it was denied or expired, report that and call no write tool again in this turn: only a new request
+from the user may ask for the change again.
 To restart a Deployment, call {backend}__resources_create_or_update with only apiVersion, kind,
 metadata.name, metadata.namespace and spec.template.metadata.annotations
 "kubectl.kubernetes.io/restartedAt" set to the current UTC time."""
