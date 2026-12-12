@@ -312,9 +312,15 @@ def test_relay_consumers_may_name_the_shared_agents_key(tmp_path):
     (["holmesgpt"], 'consumers: "holmesgpt" is not a configured caller'),
     (["nemo"], 'consumers: "nemo" is not a configured caller'),
     (["app-holmesgpt", "app-holmesgpt"], 'consumers: duplicate "app-holmesgpt"'),
-    ("app-holmesgpt", "consumers': got string, want array"),  # schema
 ])
 def test_invalid_relay_consumers_fail(tmp_path, consumers, needle):
     r = _render(tmp_path, [dict(GITHUB, consumers=consumers)], *MODELS)
     assert r.returncode != 0
     assert needle in r.stderr, r.stderr
+
+
+def test_relay_consumers_must_be_a_list(tmp_path):
+    r = _render(tmp_path, [dict(GITHUB, consumers="app-holmesgpt")], *MODELS)
+    assert r.returncode != 0
+    # the schema rejects it; Helm 3 and 4 word the error differently
+    assert "consumers" in r.stderr and "array" in r.stderr.lower(), r.stderr
