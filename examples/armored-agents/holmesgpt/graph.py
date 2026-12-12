@@ -24,6 +24,9 @@ metadata.name, metadata.namespace and spec.template.metadata.annotations
 "kubectl.kubernetes.io/restartedAt" set to the current UTC time."""
 
 
+OUTCOME_PREFIX = "[Zelkor approvals] Approval "
+
+
 def kube_apis() -> list[str]:
     return [n.strip() for n in os.getenv("HOLMES_KUBE_APIS", "").split(",") if n.strip()]
 
@@ -48,7 +51,8 @@ def last_ask(messages: list[Any]) -> str:
 def turn_request(ask: str, history: list[dict], write_headers: dict[str, str]) -> dict[str, Any]:
     backend = os.getenv("HOLMES_WRITE_BACKEND", "").strip()
     write = None
-    if backend and write_headers.get("Authorization"):
+    # An approval outcome (approved, denied, expired) is reported or verified with reads, never written again.
+    if backend and write_headers.get("Authorization") and not ask.startswith(OUTCOME_PREFIX):
         write = {"url": os.environ["MCP_URL"], "backend": backend, "headers": write_headers}
     return {
         "ask": ask,

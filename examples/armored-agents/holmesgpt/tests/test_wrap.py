@@ -198,3 +198,20 @@ def test_past_turns_reach_the_model_as_question_and_answer():
         {"role": "system", "content": "s"}, {"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"},
         {"role": "user", "content": "q2"}, msgs[6], msgs[7]]
     assert holmes_turn.flatten_past_tool_turns(msgs[:6]) == [msgs[0], msgs[1], msgs[4], msgs[5]]
+
+
+def test_no_write_tools_on_an_approval_outcome_turn(monkeypatch):
+    # Live: after "denied" the model called the scale tool again. An outcome turn only reports or verifies.
+    import graph
+
+    monkeypatch.setenv("HOLMES_WRITE_BACKEND", "k8s")
+    monkeypatch.setenv("MCP_URL", "http://zp-mcp/mcp")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://zp-ai-gateway/v1")
+    monkeypatch.setenv("DEFAULT_LLM_MODEL", "m")
+    headers = {"Authorization": "Bearer jwt"}
+    head = "[Zelkor approvals] Approval 1f for `k8s` tool `resources_scale`"
+    for ask in (f"{head} was denied by generic:C5. It was not executed.",
+                f"{head} expired without a decision. It was not executed.",
+                f"{head} was approved by static:x and executed once; the call succeeded. Do not call it again."):
+        assert graph.turn_request(ask, [], headers)["write"] is None
+    assert graph.turn_request("Restart checkout", [], headers)["write"]["backend"] == "k8s"
