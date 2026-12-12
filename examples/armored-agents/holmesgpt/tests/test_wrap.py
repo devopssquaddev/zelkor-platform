@@ -162,3 +162,24 @@ def test_chat_answer_surfaces_a_failed_run():
     assert e.value.status_code == 502 and "HolmesGPT turn failed" in e.value.detail
     with pytest.raises(chat_api.HTTPException):  # no new answer from HolmesGPT on the thread
         chat_api.answer({"messages": [{"type": "human", "content": "q"}]}, "t1")
+
+
+def test_messages_are_reduced_to_the_openai_fields_nemo_accepts():
+    # NeMo's OpenAI request schema forbids extra keys; LiteLLM adds provider_specific_fields, `name` on tool
+    # messages and extra keys on tool calls.
+    msgs = [
+        {"role": "system", "content": "s"},
+        {"role": "assistant", "content": None, "provider_specific_fields": {"x": 1},
+         "tool_calls": [{"id": "c1", "type": "function", "index": 0, "provider_specific_fields": {},
+                         "function": {"name": "kubectl_get", "arguments": "{}", "extra": 1}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "kubectl_get", "content": "pods"},
+    ]
+    assert holmes_turn.strict_messages(msgs) == [
+        {"role": "system", "content": "s"},
+        {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "kubectl_get", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "pods"},
+    ]
+    seen = {}
+    holmes_turn.without_cache_hints(lambda **kw: seen.update(kw))(messages=msgs, cache_control_injection_points=[])
+    assert "provider_specific_fields" not in seen["messages"][1] and "name" not in seen["messages"][2]

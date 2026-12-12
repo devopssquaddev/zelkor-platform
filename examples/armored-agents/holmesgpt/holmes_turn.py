@@ -36,11 +36,35 @@ def mcp_servers(write: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+# OpenAI chat message fields per role, as NeMo's request schema accepts them (it forbids anything else).
+_FIELDS = {"system": {"role", "content", "name"}, "developer": {"role", "content", "name"},
+           "user": {"role", "content", "name"}, "tool": {"role", "content", "tool_call_id"},
+           "assistant": {"role", "content", "name", "tool_calls", "function_call", "refusal"}}
+
+
+def strict_messages(messages: list[dict]) -> list[dict]:
+    out = []
+    for m in messages:
+        keep = _FIELDS.get(m.get("role"))
+        if keep is None:
+            out.append(m)
+            continue
+        msg = {k: v for k, v in m.items() if k in keep}
+        if msg.get("tool_calls"):
+            msg["tool_calls"] = [{"id": c["id"], "type": c.get("type", "function"),
+                                  "function": {"name": c["function"]["name"], "arguments": c["function"]["arguments"]}}
+                                 for c in msg["tool_calls"]]
+        out.append(msg)
+    return out
+
+
 def without_cache_hints(completion: Any) -> Any:
-    """Drop LiteLLM's cache_control injection (Anthropic prompt caching), which HolmesGPT requests for every
-    non-Gemini model: the gateway's OpenAI-compatible path (NeMo intercept) rejects the extra field."""
+    """LiteLLM call shaped for the gateway's OpenAI path (NeMo intercept), which rejects unknown fields: no
+    cache_control injection (HolmesGPT asks for it on every non-Gemini model) and plain OpenAI messages."""
     def call(*args: Any, **kwargs: Any) -> Any:
         kwargs.pop("cache_control_injection_points", None)
+        if isinstance(kwargs.get("messages"), list):
+            kwargs["messages"] = strict_messages(kwargs["messages"])
         return completion(*args, **kwargs)
     return call
 
