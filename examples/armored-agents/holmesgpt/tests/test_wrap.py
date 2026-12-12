@@ -123,3 +123,16 @@ def test_chat_request_rejects_fields_the_shim_does_not_honour():
         "enable_tool_approval", "model", "stream"]
     assert chat_api.unsupported({"ask": "x", "stream": False, "enable_tool_approval": False,
                                  "conversation_id": "t", "conversation_history": []}) == []
+
+
+def test_graph_compiles_with_the_state_schema(monkeypatch):
+    # LangGraph resolves the State annotations at compile time (regression: string annotations failed).
+    pytest.importorskip("langgraph")
+    import types
+
+    monkeypatch.setitem(sys.modules, "mcp_inject", types.SimpleNamespace(inbound_authorization=lambda c=None: "",
+                                                                         run_headers=lambda c=None: {}))
+    monkeypatch.delenv("HOLMES_KUBE_APIS", raising=False)
+    import graph
+
+    assert "holmes" in graph.graph().get_graph().nodes

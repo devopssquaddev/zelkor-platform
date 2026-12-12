@@ -5,8 +5,6 @@ Writes: HolmesGPT's MCP toolset -> platform /mcp with this run's JWT and thread 
 Kubernetes MCP backend (Zelkor Pro approvals). An approval's outcome arrives as a new run on the
 thread; HolmesGPT continues from the stored conversation.
 """
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
