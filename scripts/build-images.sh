@@ -60,6 +60,7 @@ ALL_IMAGES=(
   zelkor-example-finserve
   zelkor-example-finserve-coder
   zelkor-armored-gpt-researcher
+  zelkor-armored-holmesgpt
   zelkor-sidecar
   zelkor-runtime-pydantic-ai
   zelkor-runtime-crewai
@@ -78,6 +79,7 @@ dockerfile_for() {
     zelkor-example-finserve) echo images/example-finserve/Dockerfile ;;
     zelkor-example-finserve-coder) echo images/example-finserve-coder/Dockerfile ;;
     zelkor-armored-gpt-researcher) echo examples/armored-agents/gpt-researcher/Dockerfile ;;
+    zelkor-armored-holmesgpt) echo examples/armored-agents/holmesgpt/Dockerfile ;;
     zelkor-example-legal-redline) echo images/example-legal-redline/Dockerfile ;;
     zelkor-example-sandbox-python) echo images/example-sandbox-python/Dockerfile ;;
     zelkor-sidecar) echo images/sidecar/Dockerfile ;;
@@ -91,7 +93,7 @@ dockerfile_for() {
 # First-party base image an image is built FROM (passed as a build arg), or empty.
 base_for() {
   case "$1" in
-    zelkor-aegra-deep|zelkor-example-finserve|zelkor-example-legal-redline) echo zelkor-aegra ;;
+    zelkor-aegra-deep|zelkor-example-finserve|zelkor-example-legal-redline|zelkor-armored-holmesgpt) echo zelkor-aegra ;;
     zelkor-example-finserve-coder|zelkor-armored-gpt-researcher) echo zelkor-aegra-deep ;;
     zelkor-example-sandbox-python) echo zelkor-sandbox-worker ;;
     *) echo "" ;;

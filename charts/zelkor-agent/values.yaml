@@ -195,6 +195,10 @@ extraEnv: []
 # Empty omits the field (runtime: app defaults to gvisor). Catalog overlays set gvisor.
 runtimeClassName: ""
 
+# false: no Kubernetes ServiceAccount token in the pod (runtime: app never gets one). Agents that
+# reach the cluster only through platform relays should set false.
+automountServiceAccountToken: true
+
 resources:
   requests:
     cpu: 100m

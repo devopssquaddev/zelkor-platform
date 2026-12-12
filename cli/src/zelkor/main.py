@@ -77,6 +77,7 @@ class PlatformInfo:
     agent_route_names: list[str] = field(default_factory=list)  # every namespace
     image_pull_secrets: list[dict[str, str]] = field(default_factory=list)
     helm_values: dict[str, Any] = field(default_factory=dict)
+    umbrella: bool = False  # Zelkor Pro release: CE is its zelkor-platform subchart
     profile: str = ""  # platform `profile` value: "" / "full" / "perimeter"
     aegra_present: bool = False  # Aegra host (and its catch-all agents route) exists
     mcp_service: str = ""  # contract MCP_SERVICE (host:port of the MCP gateway)
@@ -271,12 +272,16 @@ def discover_platform(env: Env, runner: Optional[RunFn] = None) -> PlatformInfo:
         timeout=KUBE_RUN_TIMEOUT_SEC,
     )
     releases = json.loads(listed.stdout or "[]")
+    umbrella = False
     for rel in releases:
         chart = str(rel.get("chart") or "")
-        if chart.startswith("zelkor-platform"):
+        # Zelkor Pro: one release, CE as its zelkor-platform subchart (same object names).
+        if chart.startswith("zelkor-platform") or chart.startswith("zelkor-pro-"):
             info.release = str(rel.get("name") or "")
             info.chart_version = chart.split("-")[-1] if "-" in chart else chart
+            umbrella = chart.startswith("zelkor-pro-")
             break
+    info.umbrella = umbrella
     if not info.release:
         raise RuntimeError("zelkor-platform Helm release not found in this env")
     logger.info("found platform release=%s chart=%s", info.release, info.chart_version)
@@ -287,6 +292,8 @@ def discover_platform(env: Env, runner: Optional[RunFn] = None) -> PlatformInfo:
         timeout=KUBE_RUN_TIMEOUT_SEC,
     )
     values = yaml.safe_load(values_raw.stdout or "") or {}
+    if umbrella and isinstance(values, dict):
+        values = {**(values.get("zelkor-platform") or {}), "global": values.get("global") or {}}
     if isinstance(values, dict):
         info.helm_values = values
     info.image_pull_secrets = list((values.get("global") or {}).get("imagePullSecrets") or [])
@@ -1270,6 +1277,7 @@ def _helm_upgrade_agent(
     as_default: bool,
     runner: Optional[RunFn] = None,
     agent_namespace: str = "",
+    platform_umbrella: bool = False,
 ) -> None:
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
         yaml.safe_dump(overlay, fh)
@@ -1293,8 +1301,8 @@ def _helm_upgrade_agent(
         )
         if as_default:
             logger.info("helm upgrade platform %s attachDefaultRoute=false", platform_release)
-            plat_args = helm_argv(env, "upgrade", platform_release, str(platform_chart), "--reuse-values")
-            plat_args.extend(["--set", "workload.agents.attachDefaultRoute=false"])
+            plat_args = platform_upgrade_argv(env, platform_release, platform_chart, platform_umbrella,
+                                              ("--set", "workload.agents.attachDefaultRoute=false"))
             _run(plat_args, runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
         _wait_agent_rollout(agent_env, release, runner=runner)
     finally:
@@ -1513,11 +1521,29 @@ def deploy_agent(
         agent_chart=agent_chart,
         platform_chart=platform_chart,
         platform_release=info.release,
+        platform_umbrella=info.umbrella,
         as_default=takes_over_front_door,
         runner=runner,
         agent_namespace=agent_ns,
     )
     return {"release": release, "graph_id": shape.graph_id, "as_default": as_default, "image": image_ref}
+
+
+def platform_upgrade_argv(env: Env, release: str, chart: Path, umbrella: bool, *sets: tuple[str, str]) -> list[str]:
+    """helm upgrade of the platform release with --reuse-values; sets are (flag, "key=value") on CE keys.
+
+    On Zelkor Pro the release is the umbrella: CE keys live under zelkor-platform:, and the chart must be
+    the Pro chart (the CE chart would replace Pro with bare CE).
+    """
+    if umbrella:
+        meta = yaml.safe_load((Path(chart) / "Chart.yaml").read_text(encoding="utf-8")) or {}
+        if meta.get("name") != "zelkor-pro":
+            raise RuntimeError(f"platform release {release} is Zelkor Pro: pass --platform-chart <zelkor-pro chart> "
+                               "(or ZELKOR_PLATFORM_CHART); the CE chart would replace Pro")
+    argv = helm_argv(env, "upgrade", release, str(chart), "--reuse-values")
+    for flag, kv in sets:
+        argv += [flag, f"zelkor-platform.{kv}" if umbrella else kv]
+    return argv
 
 
 def ensure_app_consumer(env: Env, info: PlatformInfo, consumer: str, *, platform_chart: Path,
@@ -1529,8 +1555,8 @@ def ensure_app_consumer(env: Env, info: PlatformInfo, consumer: str, *, platform
         return
     wanted = json.dumps([*current, consumer])
     logger.info("helm upgrade platform %s appConsumers += %s", info.release, consumer)
-    _run(helm_argv(env, "upgrade", info.release, str(platform_chart), "--reuse-values",
-                   "--set-json", f"workspace.models.appConsumers={wanted}"),
+    _run(platform_upgrade_argv(env, info.release, platform_chart, info.umbrella,
+                               ("--set-json", f"workspace.models.appConsumers={wanted}")),
          runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
 
 
@@ -1565,8 +1591,8 @@ def cmd_key(env: Env, action: str, name: str, *, platform_chart: Optional[Path],
             return 1
         logger.info("helm upgrade platform %s developerConsumers %s dev-%s", info.release,
                     "-=" if action == "revoke" else "+=", name)
-        _run(helm_argv(env, "upgrade", info.release, str(platform_chart), "--reuse-values",
-                       "--set-json", f"workspace.models.developerConsumers={json.dumps(wanted)}"),
+        _run(platform_upgrade_argv(env, info.release, platform_chart, info.umbrella,
+                                   ("--set-json", f"workspace.models.developerConsumers={json.dumps(wanted)}")),
              runner=runner, capture=False, timeout=HELM_UPGRADE_TIMEOUT_SEC)
     if action == "revoke":
         print(json.dumps({"revoked_key": f"dev-{name}"}))
@@ -1746,6 +1772,7 @@ def _deploy_app(
         agent_chart=agent_chart,
         platform_chart=platform_chart,
         platform_release=info.release,
+        platform_umbrella=info.umbrella,
         as_default=False,
         runner=runner,
         agent_namespace=agent_ns,
@@ -1906,6 +1933,7 @@ def deploy_from_values(
         agent_chart=agent_chart,
         platform_chart=platform_chart,
         platform_release=info.release,
+        platform_umbrella=info.umbrella,
         as_default=takes_over_front_door,
         runner=runner,
         agent_namespace=agent_ns,
@@ -2067,7 +2095,7 @@ def cmd_status(env: Env, runner: Optional[RunFn] = None, agent_namespace: str = 
             continue
         if "zelkor-agent" in chart or str(rel.get("name") or "").endswith("zelkor-agent"):
             print(f"  {rel.get('name')}  {ns}  {chart}  {rel.get('status')}")
-        if chart.startswith("zelkor-platform"):
+        if chart.startswith("zelkor-platform") or chart.startswith("zelkor-pro-"):
             print(f"  {rel.get('name')}  {ns}  {chart}  {rel.get('status')}")
     routes = _run(
         ["kubectl", "--request-timeout", KUBE_REQUEST_TIMEOUT, "--context", env.kube_context, "get", "httproute", "-A", "-o", "json"]

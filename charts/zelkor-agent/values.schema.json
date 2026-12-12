@@ -391,6 +391,9 @@
     "runtimeClassName": {
       "type": "string"
     },
+    "automountServiceAccountToken": {
+      "type": "boolean"
+    },
     "resources": {
       "type": "object"
     },

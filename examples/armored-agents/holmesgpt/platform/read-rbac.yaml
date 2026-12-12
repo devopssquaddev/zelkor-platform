@@ -1,0 +1,19 @@
+# Read-only identity for the kube relay. Lives in the platform namespace; its token is stored in
+# the relay's credential Secret there and never enters the HolmesGPT pod. `view` excludes Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: holmes-kube-read
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: holmes-kube-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: holmes-kube-read
+    namespace: zelkor   # the platform namespace

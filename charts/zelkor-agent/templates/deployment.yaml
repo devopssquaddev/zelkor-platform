@@ -92,6 +92,9 @@ spec:
       runtimeClassName: {{ $runtimeClass | quote }}
       {{- end }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 35 }}
+      {{- if and (not $isApp) (eq (toString .Values.automountServiceAccountToken) "false") }}
+      automountServiceAccountToken: false
+      {{- end }}
       {{- if eq $runtime "aegra" }}
       containers:
         - name: agent
