@@ -1,0 +1,8 @@
+# Zelkor Pro budget for HolmesGPT's own gateway key (zelkor deploy issues app-<release>).
+apiVersion: pro.zelkor.io/v1alpha1
+kind: AITeam
+metadata:
+  name: holmesgpt
+spec:
+  members: [app-holmesgpt]
+  budget: {daily: 5, monthly: 50}

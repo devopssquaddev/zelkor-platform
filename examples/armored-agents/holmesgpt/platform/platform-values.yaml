@@ -1,0 +1,23 @@
+# Zelkor CE overlay (platform release): HolmesGPT reads this cluster through a read-only relay.
+# Writes need Zelkor Pro approvals: use pro-values.yaml instead.
+workspace:
+  models:
+    virtualModels:
+      - name: holmes-default
+        models: [gpt-4.1-mini, gpt-4.1]   # model ids the AI Gateway serves; first is tried first
+  tools:
+    httpApis:
+      - name: kube-local
+        url: https://kubernetes.default.svc.cluster.local
+        credential:
+          secretRef: holmes-kube-read
+        tls:
+          caConfigMap: kube-root-ca.crt   # every namespace has it
+          serverName: kubernetes.default.svc
+        rules:
+          - action: Deny
+            path: {type: RegularExpression, value: "/secrets(/|$)"}
+          - action: Deny
+            path: {type: RegularExpression, value: "/(exec|attach|portforward|proxy)(/|$)"}
+          - action: Allow
+            methods: [GET]

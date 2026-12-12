@@ -139,6 +139,7 @@ def test_list_json_tiers_follow_first_party_bases():
     assert plan["zelkor-aegra-deep"]["base"] == "zelkor-aegra"
     assert plan["zelkor-aegra-deep"]["tier"] == 1
     assert plan["zelkor-example-finserve-coder"]["tier"] == 2
+    assert plan["zelkor-armored-holmesgpt"]["base"] == "zelkor-aegra"
     for p in plan.values():
         if p["base"]:
             assert plan[p["base"]]["tier"] == p["tier"] - 1
@@ -146,7 +147,8 @@ def test_list_json_tiers_follow_first_party_bases():
 
 def test_examples_images_are_in_the_release_list():
     names = set(_build("--list").stdout.split())
-    assert {"zelkor-example-finserve", "zelkor-example-finserve-coder", "zelkor-armored-gpt-researcher"} <= names
+    assert {"zelkor-example-finserve", "zelkor-example-finserve-coder", "zelkor-armored-gpt-researcher",
+            "zelkor-armored-holmesgpt"} <= names
 
 
 def test_security_scan_matrix_is_subset_of_release_list():

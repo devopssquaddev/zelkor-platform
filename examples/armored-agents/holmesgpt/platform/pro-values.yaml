@@ -1,0 +1,54 @@
+# Zelkor Pro umbrella values: platform-values.yaml (nested under zelkor-platform) plus gated writes.
+# The Kubernetes MCP server (k8s-mcp-values.yaml) is registered as extra backend `k8s` behind the
+# approval interposer; Ask on every write tool HolmesGPT may use.
+zelkor-platform:
+  workspace:
+    models:
+      virtualModels:
+        - name: holmes-default
+          models: [gpt-4.1-mini, gpt-4.1]
+    tools:
+      httpApis:
+        - name: kube-local
+          url: https://kubernetes.default.svc.cluster.local
+          credential: {secretRef: holmes-kube-read}
+          tls: {caConfigMap: kube-root-ca.crt, serverName: kubernetes.default.svc}
+          rules:
+            - {action: Deny, path: {type: RegularExpression, value: "/secrets(/|$)"}}
+            - {action: Deny, path: {type: RegularExpression, value: "/(exec|attach|portforward|proxy)(/|$)"}}
+            - {action: Allow, methods: [GET]}
+      extraBackends:
+        - name: k8s
+          service: {name: k8s, port: 8080}
+      interpose:
+        service: zelkor-platform-approvals   # <release>-approvals
+        port: 8000
+        backends: [k8s]
+pro:
+  approvals:
+    enabled: true
+    backends: [k8s]
+    approverGroups:
+      label: team
+      groups:
+        sre: {source: oidc, value: sre}   # IdP group (groups claim) whose members may decide
+    defaults: {notify: [{via: alertmanager}], decide: [page]}
+    rules:
+      - {backend: k8s, tool: resources_create_or_update, labels: {team: sre, severity: high}, timeout: 1800}
+      - {backend: k8s, tool: resources_scale, labels: {team: sre, severity: high}, timeout: 1800}
+      - {backend: k8s, tool: resources_delete, labels: {team: sre, severity: critical}, timeout: 1800}
+      - {backend: k8s, tool: pods_delete, labels: {team: sre, severity: high}, timeout: 1800}
+    notifiers:
+      alertmanager: {enabled: true, url: ""}   # your Alertmanager, e.g. http://alertmanager.monitoring:9093
+    sources:
+      page:
+        hostname: ""                           # confirm page host, e.g. approvals.example.com
+        auth: oidc
+        oidc: {issuer: "", clientID: "", clientSecretRef: ""}
+    # HolmesGPT hears the outcome: a new run on its thread ("Approval <id> ..."), then it checks the rollout.
+    resume:
+      enabled: true
+      url: ""                                  # gateway dataplane Service, e.g. http://envoy-zelkor-gateway.envoy-gateway-system
+      tenants: {}                              # tenant -> {tokenSecretRef: {name, key}} or client credentials
+  budgets:
+    enabled: true
