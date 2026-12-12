@@ -14,5 +14,6 @@ zelkor run --graph-id gpt-researcher --input "Summarize the latest gVisor isolat
 | Overlay | Original Case | Upstream | Version & License |
 | :--- | :--- | :--- | :--- |
 | [gpt-researcher](gpt-researcher/README.md) | Autonomous online research and comprehensive report generation | [assafelovic/gpt-researcher](https://github.com/assafelovic/gpt-researcher) (`deep_agents/`) | `v3.7.0` (Apache-2.0) |
+| [holmesgpt](holmesgpt/README.md) | Kubernetes troubleshooting: read freely, change only after approval | [robusta-dev/holmesgpt](https://github.com/robusta-dev/holmesgpt) | `0.49.0` (Apache-2.0) |
 
 See [Deploy an Agent](../../docs/agent-deploy.md).

@@ -1,0 +1,12 @@
+{
+  "graphs": {
+    "holmesgpt": "./graph.py:graph"
+  },
+  "auth": {
+    "path": "./tenant_auth.py:auth"
+  },
+  "http": {
+    "app": "./chat_api.py:app",
+    "enable_custom_route_auth": true
+  }
+}

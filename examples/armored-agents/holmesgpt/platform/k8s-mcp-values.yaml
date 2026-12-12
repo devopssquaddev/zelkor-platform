@@ -1,0 +1,27 @@
+# containers/kubernetes-mcp-server v0.2.0 (oci://ghcr.io/containers/charts/kubernetes-mcp-server).
+# Its ServiceAccount may write only in the target namespace(s); Secrets are refused; no exec/run.
+ingress:
+  enabled: false
+podLabels:
+  zelkor.io/mcp-extra: "true"   # CE backend policies: only the gateway (and Pro approvals) get in
+rbac:
+  create: true
+  extraRoles:
+    - name: write
+      namespace: shop   # target namespace
+      rules:
+        - apiGroups: ["", "apps"]
+          resources: ["pods", "deployments", "deployments/scale", "replicasets", "configmaps"]
+          verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  extraRoleBindings:
+    - name: write
+      namespace: shop
+      roleRef:
+        name: write
+config:
+  port: "8080"
+  toolsets: ["core"]
+  disabled_tools: ["pods_exec", "pods_run"]
+  denied_resources:
+    - version: v1
+      kind: Secret

@@ -1,0 +1,125 @@
+"""HolmesGPT wrap: relay forwarder, toolset allowlist, turn request, /api/chat shim. No upstream import."""
+from __future__ import annotations
+
+import http.server
+import json
+import sys
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import holmes_turn  # noqa: E402
+import kube_relay  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("gateway", "relay"),
+    [
+        ("http://zelkor-platform-ai-gateway:80/v1", "http://zelkor-platform-api-kube-prod:80"),
+        ("http://zp-ai-gateway.zelkor.svc.cluster.local:80/v1", "http://zp-api-kube-prod.zelkor.svc.cluster.local:80"),
+    ],
+)
+def test_relay_url_sits_next_to_the_ai_gateway(gateway, relay):
+    assert kube_relay.relay_url(gateway, "kube-prod") == relay
+
+
+def test_relay_url_needs_a_platform_gateway_url():
+    with pytest.raises(ValueError):
+        kube_relay.relay_url("http://api.openai.com/v1", "kube-prod")
+
+
+def test_kubeconfig_has_one_credential_free_context_per_api():
+    cfg = kube_relay.kubeconfig({"kube-prod": 18080, "kube-dev": 18081})
+    assert cfg["current-context"] == "kube-prod"
+    assert [c["cluster"]["server"] for c in cfg["clusters"]] == ["http://127.0.0.1:18080", "http://127.0.0.1:18081"]
+    assert all(u["user"] == {} for u in cfg["users"])  # the pod holds no cluster credential
+
+
+class _Upstream(http.server.BaseHTTPRequestHandler):
+    seen: list = []
+
+    def _answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        _Upstream.seen.append((self.command, self.path, self.headers.get("Authorization"), self.headers.get("Host"), body))
+        code = 403 if self.command == "DELETE" else 200
+        out = b'{"kind":"PodList"}'
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_DELETE = do_POST = _answer
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def upstream():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Upstream)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    _Upstream.seen = []
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def test_forwarder_adds_the_gateway_key_and_passes_the_relay_verdict(upstream):
+    port = kube_relay.serve(upstream, "consumer-key", 0)
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/namespaces/a/pods?limit=5",
+                                 headers={"Authorization": "Bearer forged"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        assert r.status == 200 and json.loads(r.read())["kind"] == "PodList"
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/namespaces/a/pods/x",
+                                                      method="DELETE"), timeout=5)
+    assert e.value.code == 403
+    (m1, p1, auth1, host1, _), (m2, _, auth2, _, _) = _Upstream.seen
+    assert (m1, p1, auth1, m2, auth2) == ("GET", "/api/v1/namespaces/a/pods?limit=5", "Bearer consumer-key",
+                                          "DELETE", "Bearer consumer-key")
+    assert host1 == upstream.removeprefix("http://")
+
+
+def test_toolsets_off_unless_allowed():
+    out = holmes_turn.toolset_settings(["kubernetes/core", "kubernetes/logs", "bash", "internet",
+                                        "connectivity_check", "prometheus/metrics"])
+    assert {n for n, v in out.items() if v["enabled"]} == {"kubernetes/core", "kubernetes/logs"}
+    assert out["bash"] == {"enabled": False}
+
+
+def test_write_toolset_is_gated_backend_only_and_carries_the_run():
+    servers = holmes_turn.mcp_servers({"url": "http://zp-mcp:80/mcp", "backend": "k8s",
+                                       "headers": {"Authorization": "Bearer jwt", "x-zelkor-thread-id": "t1",
+                                                   "x-zelkor-run-id": "r1"}})
+    s = servers["k8s-write"]
+    assert s["config"]["mode"] == "streamable-http" and s["config"]["url"] == "http://zp-mcp:80/mcp"
+    assert s["config"]["headers"]["x-zelkor-thread-id"] == "t1"
+    assert set(s["allowed_tools"]) == {"k8s__resources_create_or_update", "k8s__resources_delete",
+                                       "k8s__resources_scale", "k8s__pods_delete"}  # reads: kubectl via relay
+    assert holmes_turn.mcp_servers(None) == {}
+
+
+def test_turn_output_keeps_history_and_tool_status():
+    class R:
+        result = "Waiting for approval."
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "restart web"}]
+        tool_calls = [type("T", (), {"tool_name": "k8s__resources_create_or_update",
+                                     "result": type("S", (), {"status": "error"})()})()]
+
+    out = holmes_turn.turn_output(R())
+    assert out == {"analysis": "Waiting for approval.", "messages": R.messages,
+                   "tool_calls": [{"tool_name": "k8s__resources_create_or_update", "status": "error"}]}
+
+
+def test_chat_request_rejects_fields_the_shim_does_not_honour():
+    chat_api = pytest.importorskip("chat_api")
+    assert chat_api.unsupported({"ask": "x", "stream": True, "enable_tool_approval": True, "model": "m"}) == [
+        "enable_tool_approval", "model", "stream"]
+    assert chat_api.unsupported({"ask": "x", "stream": False, "enable_tool_approval": False,
+                                 "conversation_id": "t", "conversation_history": []}) == []

@@ -1,0 +1,25 @@
+graphId: holmesgpt
+runtimeClassName: gvisor
+aegraConfig: ""
+
+image:
+  repository: ghcr.io/devopssquaddev/zelkor-armored-holmesgpt
+  tag: "2.5.10"
+  digest: ""
+
+platform:
+  releaseName: ""
+
+sharedRoute:
+  host: ""
+
+# HOLMES_KUBE_APIS: platform workspace.tools.httpApis names, one kubectl context each (read-only relays).
+# HOLMES_WRITE_BACKEND: the gated Kubernetes MCP backend (extraBackends name); empty = read-only.
+# HOLMES_MODEL: gateway model id (e.g. a workspace.models.virtualModels name); empty = platform default.
+extraEnv:
+  - name: HOLMES_KUBE_APIS
+    value: ""
+  - name: HOLMES_WRITE_BACKEND
+    value: ""
+  - name: HOLMES_MODEL
+    value: ""

@@ -1,0 +1,14 @@
+# kind overlay only
+sharedRoute:
+  host: agents.localhost
+
+platform:
+  releaseName: zelkor-platform
+
+extraEnv:
+  - name: HOLMES_KUBE_APIS
+    value: kube-local
+  - name: HOLMES_WRITE_BACKEND
+    value: k8s
+  - name: HOLMES_MODEL
+    value: holmes-default
