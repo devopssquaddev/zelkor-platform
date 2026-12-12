@@ -49,14 +49,14 @@ def _env(dep: dict) -> dict:
 
 
 def test_agent_runs_on_gvisor_with_no_cluster_credential():
-    dep = _agent()
+    dep = _agent("--set", "platform.httpApis[0]=kube-local")  # zelkor deploy fills it from the platform
     spec = dep["spec"]["template"]["spec"]
     assert spec["runtimeClassName"] == "gvisor"
     assert spec["automountServiceAccountToken"] is False  # no Kubernetes token either: reads go through the relay
     env = _env(dep)
-    assert env["AI_GATEWAY_URL"] == "http://zp-ai-gateway:80/v1"  # kube relays are derived from it
+    assert env["ZELKOR_API_KUBE_LOCAL_URL"] == "http://zp-api-kube-local"  # A8/F3: set by the agent chart
     assert env["ZELKOR_GRAPH_ID"] == "holmesgpt"
-    assert not any("KUBE" in k and k != "HOLMES_KUBE_APIS" for k in env)
+    assert not any("KUBE" in k and k not in ("HOLMES_KUBE_APIS", "ZELKOR_API_KUBE_LOCAL_URL") for k in env)
 
 
 def test_local_overlay_names_the_relay_and_the_gated_backend():
@@ -69,7 +69,6 @@ def test_platform_overlay_relay_is_read_only():
     sets = [a for s in PLATFORM_REQUIRED for a in ("--set", s)]
     docs = _helm(PLATFORM_CHART, "zp", "-f", str(HERE / "platform" / "platform-values.yaml"), *sets)
     route = next(d for d in docs if d["kind"] == "HTTPRoute" and d["metadata"]["name"].endswith("-api-kube-local"))
-    # same prefix as <release>-ai-gateway, which kube_relay.relay_url rewrites
     assert route["metadata"]["name"] == "zp-zelkor-platform-api-kube-local"
     policy = next(d for d in docs if d["kind"] == "SecurityPolicy" and d["metadata"]["name"].endswith("-api-kube-local"))
     rules = yaml.safe_dump(policy["spec"])

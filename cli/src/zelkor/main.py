@@ -615,8 +615,9 @@ def _apply_host_aliases(overlay: dict[str, Any], info: PlatformInfo) -> None:
 
 
 def _apply_http_apis(overlay: dict[str, Any], info: PlatformInfo) -> None:
-    """CE-15a-4: the sidecar may relay to every platform HTTP API (credential stays in the gateway)."""
-    if info.http_apis and overlay.get("runtime", "aegra") != "aegra":
+    """CE-15a-4: the agent may call every platform HTTP API relay (credential stays in the gateway);
+    sidecar-wrapped agents through the sidecar, Aegra-runtime agents directly with their consumer key."""
+    if info.http_apis:
         overlay.setdefault("platform", {})["httpApis"] = list(info.http_apis)
 
 

@@ -167,6 +167,15 @@ spec:
               value: {{ include "zelkor-agent.openaiBaseUrl" . | quote }}
             - name: MCP_URL
               value: {{ include "zelkor-agent.mcpUrl" . | quote }}
+            {{- if .Values.platform.httpApis }}
+            {{- /* CE-15a-4 relays, called directly (no sidecar): the agent sends OPENAI_API_KEY as a
+                 Bearer token; the gateway swaps in the API credential, which never enters the pod. */}}
+            {{- $rel := include "zelkor-agent.platformReleaseName" . | required "platform.httpApis needs platform.releaseName (the platform release that renders the API relays)" }}
+            {{- range .Values.platform.httpApis }}
+            - name: {{ printf "ZELKOR_API_%s_URL" (. | upper | replace "-" "_") | quote }}
+              value: {{ printf "http://%s" (include "zelkor-agent.clusterHost" (dict "root" $ "name" (printf "%s-api-%s" $rel .))) | quote }}
+            {{- end }}
+            {{- end }}
             - name: ZELKOR_RUN_TIMEOUT
               value: {{ ($intent.timeout | default "") | quote }}
             - name: ZELKOR_MAX_TOKENS

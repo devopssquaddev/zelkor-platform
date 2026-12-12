@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("zelkor-holmesgpt")
@@ -20,15 +21,14 @@ _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
         "transfer-encoding", "upgrade", "host", "authorization", "content-length"}
 
 
-def relay_url(gateway_url: str, name: str) -> str:
-    """http://<release>-ai-gateway[.<ns>.svc...]:<port>/v1 -> http://<release>-api-<name>[...]:<port>."""
-    parts = urlsplit(gateway_url)
-    host = parts.hostname or ""
-    first, dot, rest = host.partition(".")
-    if not first.endswith("-ai-gateway"):
-        raise ValueError(f"not a Zelkor AI gateway URL: {gateway_url!r}")
-    relay = f"{first.removesuffix('-ai-gateway')}-api-{name}{dot}{rest}"
-    return f"{parts.scheme}://{relay}:{parts.port or 80}"
+def relay_url(name: str, env: Mapping[str, str] = os.environ) -> str:
+    """The relay URL the agent chart sets per platform.httpApis name (ZELKOR_API_<NAME>_URL)."""
+    var = f"ZELKOR_API_{name.upper().replace('-', '_')}_URL"
+    url = env.get(var, "")
+    if not url:
+        raise ValueError(f"{var} is not set: list {name!r} in the agent's platform.httpApis "
+                         "(zelkor deploy does it for every platform relay)")
+    return url
 
 
 def kubeconfig(ports: dict[str, int]) -> dict:
@@ -98,12 +98,12 @@ def serve(upstream: str, key: str, port: int) -> int:
 _started: dict[str, str] = {}
 
 
-def start(names: list[str], gateway_url: str, key: str, path: str = "/tmp/holmes/kubeconfig",
+def start(names: list[str], key: str, path: str = "/tmp/holmes/kubeconfig",
           base_port: int = 18080) -> str:
     """One forwarder per relay name; writes the kubeconfig HolmesGPT's kubectl uses. Idempotent."""
     if path in _started:
         return path
-    ports = {n: serve(relay_url(gateway_url, n), key, base_port + i) for i, n in enumerate(names)}
+    ports = {n: serve(relay_url(n), key, base_port + i) for i, n in enumerate(names)}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(kubeconfig(ports), fh)  # JSON is valid kubeconfig YAML

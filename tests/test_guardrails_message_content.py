@@ -41,7 +41,7 @@ def _call(path: str, body: bytes):
     async def receive():
         return next(parts)
 
-    asyncio.run(mc.AddMissingContent(inner)(scope, receive, None))
+    asyncio.run(mc.NormalizeChatRequest(inner)(scope, receive, None))
     return seen
 
 
@@ -58,7 +58,7 @@ def test_install_adds_the_middleware_once():
     added = []
     api = types.SimpleNamespace(app=types.SimpleNamespace(add_middleware=added.append))
     assert mc.install(api) and mc.install(api)
-    assert added == [mc.AddMissingContent]
+    assert added == [mc.NormalizeChatRequest]
 
 
 def test_image_loads_the_patch():

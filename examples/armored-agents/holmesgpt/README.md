@@ -103,8 +103,7 @@ Send `conversation_id` to continue. After the approval, the outcome lands on the
 | Built-in toolsets off except `kubernetes/core` and `kubernetes/logs` | No `bash`, no internet |
 | MCP toolset limited to the four gated write tools, with the run's JWT and thread id | An approval's outcome returns to this thread |
 | A turn whose input is an approval outcome gets no write tools | It reports or verifies with `kubectl`; a denied change is never retried |
-| `kube_relay.py` serves each relay on loopback and adds the agent's gateway key | The pod holds no cluster credential and no ServiceAccount token (`automountServiceAccountToken: false`) |
-| LLM requests are reduced to plain OpenAI messages; earlier turns reach the model as question and answer | The guardrails hop accepts only OpenAI fields and keeps only the current turn's tool messages |
+| `kube_relay.py` serves each relay (`ZELKOR_API_<NAME>_URL`) on loopback and adds the agent's gateway key | The pod holds no cluster credential and no ServiceAccount token (`automountServiceAccountToken: false`) |
 | HolmesGPT's own tool approval stays off | Zelkor approvals are the enforcement point |
 
 Limits: HolmesGPT's inner LLM and tool calls appear in Langfuse as the graph step, not as one span per tool. The Kubernetes MCP Service must be named `k8s` (the extra backend's name); `k8s-mcp-values.yaml` sets it. Upstream: [robusta-dev/holmesgpt](https://github.com/robusta-dev/holmesgpt) `0.49.0`, Apache-2.0 (`/app/LICENSE.holmesgpt`).

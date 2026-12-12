@@ -36,49 +36,6 @@ def mcp_servers(write: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-# OpenAI chat message fields per role, as NeMo's request schema accepts them (it forbids anything else).
-_FIELDS = {"system": {"role", "content", "name"}, "developer": {"role", "content", "name"},
-           "user": {"role", "content", "name"}, "tool": {"role", "content", "tool_call_id"},
-           "assistant": {"role", "content", "name", "tool_calls", "function_call", "refusal"}}
-
-
-def strict_messages(messages: list[dict]) -> list[dict]:
-    out = []
-    for m in messages:
-        keep = _FIELDS.get(m.get("role"))
-        if keep is None:
-            out.append(m)
-            continue
-        msg = {k: v for k, v in m.items() if k in keep}
-        if msg.get("tool_calls"):
-            msg["tool_calls"] = [{"id": c["id"], "type": c.get("type", "function"),
-                                  "function": {"name": c["function"]["name"], "arguments": c["function"]["arguments"]}}
-                                 for c in msg["tool_calls"]]
-        out.append(msg)
-    return out
-
-
-def flatten_past_tool_turns(messages: list[dict]) -> list[dict]:
-    """Earlier turns as question and answer only; the current turn (after the last user message) intact.
-    NeMo 0.24.1 maps only the trailing tool messages to events, so a past tool exchange followed by a new
-    user message reached the model broken and it re-answered the previous question."""
-    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
-    past = [m for m in messages[:last_user]
-            if m.get("role") != "tool" and not (m.get("role") == "assistant" and m.get("tool_calls"))]
-    return past + messages[last_user:] if last_user >= 0 else messages
-
-
-def without_cache_hints(completion: Any) -> Any:
-    """LiteLLM call shaped for the gateway's OpenAI path (NeMo intercept), which rejects unknown fields: no
-    cache_control injection (HolmesGPT asks for it on every non-Gemini model) and plain OpenAI messages."""
-    def call(*args: Any, **kwargs: Any) -> Any:
-        kwargs.pop("cache_control_injection_points", None)
-        if isinstance(kwargs.get("messages"), list):
-            kwargs["messages"] = flatten_past_tool_turns(strict_messages(kwargs["messages"]))
-        return completion(*args, **kwargs)
-    return call
-
-
 def turn_output(result: Any) -> dict[str, Any]:
     calls = [{"tool_name": c.tool_name, "status": str(getattr(c.result.status, "value", c.result.status))}
              for c in (result.tool_calls or [])]
@@ -92,9 +49,6 @@ def main() -> int:
     sys.stdout = sys.stderr
     logging.basicConfig(level=os.getenv("ZELKOR_LOG_LEVEL", "INFO"), stream=sys.stderr)
     req = json.load(sys.stdin)
-    import litellm
-
-    litellm.completion = without_cache_hints(litellm.completion)
     from holmes.config import Config
     from holmes.core.conversations import build_chat_messages
     from holmes.core.tools import ToolsetTag
