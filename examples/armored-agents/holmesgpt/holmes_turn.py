@@ -76,6 +76,10 @@ def turn_output(result: Any) -> dict[str, Any]:
 
 
 def main() -> int:
+    # HolmesGPT prints to stdout; the result must be the only thing there. Everything else goes to stderr.
+    result_out = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
     logging.basicConfig(level=os.getenv("ZELKOR_LOG_LEVEL", "INFO"), stream=sys.stderr)
     req = json.load(sys.stdin)
     import litellm
@@ -98,7 +102,8 @@ def main() -> int:
                                        prerequisite_cache=PrerequisiteCacheMode.DISABLED)
     messages = build_chat_messages(req["ask"], req.get("history") or None, ai=ai, config=config,
                                    additional_system_prompt=req.get("prompt") or None)
-    json.dump(turn_output(ai.call(messages)), sys.stdout, default=str)
+    json.dump(turn_output(ai.call(messages)), result_out, default=str)
+    result_out.close()
     return 0
 
 
