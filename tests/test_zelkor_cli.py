@@ -2044,6 +2044,7 @@ def test_discover_finds_ce_inside_the_pro_umbrella():
     assert info.http_apis == ["kube-local"]
     assert info.helm_values["workspace"]["models"]["virtualModels"] == [{"name": "v"}]
     assert info.image_pull_secrets == [{"name": "ghcr-pro"}]
+    assert info.umbrella is True
 
 
 def test_discover_remote_jwks_hands_the_agent_the_uri_not_a_missing_configmap():
@@ -2525,3 +2526,35 @@ def test_key_revoke_unknown_and_bad_names_fail_without_upgrade(tmp_path, capsys)
 def test_key_list_prints_ids_only(tmp_path, capsys):
     _, out = _key(tmp_path, capsys, "list", developers=("alice", "bob"))
     assert out == {"keys": ["dev-alice", "dev-bob"]}
+
+
+def _pro_chart(tmp_path):
+    chart = tmp_path / "zelkor-pro"
+    chart.mkdir()
+    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: zelkor-pro\nversion: 0.1.0\n")
+    return chart
+
+
+def test_platform_upgrade_on_pro_prefixes_ce_keys_and_uses_the_pro_chart(tmp_path):
+    from zelkor.main import ensure_app_consumer
+
+    calls = []
+    info = PlatformInfo(release="zelkor-platform", umbrella=True)
+    ensure_app_consumer(Env(name="prod", kube_context="k3s", namespace="zelkor"), info, "holmesgpt",
+                        platform_chart=_pro_chart(tmp_path),
+                        runner=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0, stdout="", stderr=""))
+    (argv,) = calls
+    assert str(tmp_path / "zelkor-pro") in argv and "--reuse-values" in argv
+    assert 'zelkor-platform.workspace.models.appConsumers=["holmesgpt"]' in argv
+
+
+def test_platform_upgrade_on_pro_refuses_the_ce_chart():
+    # helm upgrade <pro release> <CE chart> --reuse-values would replace Zelkor Pro with bare CE.
+    from zelkor.main import ensure_app_consumer
+
+    calls = []
+    with pytest.raises(RuntimeError, match="Zelkor Pro"):
+        ensure_app_consumer(Env(name="prod", kube_context="k3s", namespace="zelkor"),
+                            PlatformInfo(release="zelkor-platform", umbrella=True), "holmesgpt",
+                            platform_chart=ROOT / "charts" / "zelkor-platform", runner=lambda argv, **_: calls.append(argv))
+    assert calls == []
