@@ -183,3 +183,18 @@ def test_messages_are_reduced_to_the_openai_fields_nemo_accepts():
     seen = {}
     holmes_turn.without_cache_hints(lambda **kw: seen.update(kw))(messages=msgs, cache_control_injection_points=[])
     assert "provider_specific_fields" not in seen["messages"][1] and "name" not in seen["messages"][2]
+
+
+def test_past_turns_reach_the_model_as_question_and_answer():
+    # NeMo 0.24.1 keeps only the trailing tool messages; earlier tool exchanges followed by a new user
+    # message made the model re-answer the previous question. The current turn's tools stay.
+    tc = {"id": "c1", "type": "function", "function": {"name": "kubectl_get", "arguments": "{}"}}
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "q1"},
+            {"role": "assistant", "content": None, "tool_calls": [tc]}, {"role": "tool", "tool_call_id": "c1", "content": "r"},
+            {"role": "assistant", "content": "a1"}, {"role": "user", "content": "q2"},
+            {"role": "assistant", "content": None, "tool_calls": [{**tc, "id": "c2"}]},
+            {"role": "tool", "tool_call_id": "c2", "content": "r2"}]
+    assert holmes_turn.flatten_past_tool_turns(msgs) == [
+        {"role": "system", "content": "s"}, {"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "q2"}, msgs[6], msgs[7]]
+    assert holmes_turn.flatten_past_tool_turns(msgs[:6]) == [msgs[0], msgs[1], msgs[4], msgs[5]]

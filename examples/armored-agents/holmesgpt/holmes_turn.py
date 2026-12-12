@@ -58,13 +58,23 @@ def strict_messages(messages: list[dict]) -> list[dict]:
     return out
 
 
+def flatten_past_tool_turns(messages: list[dict]) -> list[dict]:
+    """Earlier turns as question and answer only; the current turn (after the last user message) intact.
+    NeMo 0.24.1 maps only the trailing tool messages to events, so a past tool exchange followed by a new
+    user message reached the model broken and it re-answered the previous question."""
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+    past = [m for m in messages[:last_user]
+            if m.get("role") != "tool" and not (m.get("role") == "assistant" and m.get("tool_calls"))]
+    return past + messages[last_user:] if last_user >= 0 else messages
+
+
 def without_cache_hints(completion: Any) -> Any:
     """LiteLLM call shaped for the gateway's OpenAI path (NeMo intercept), which rejects unknown fields: no
     cache_control injection (HolmesGPT asks for it on every non-Gemini model) and plain OpenAI messages."""
     def call(*args: Any, **kwargs: Any) -> Any:
         kwargs.pop("cache_control_injection_points", None)
         if isinstance(kwargs.get("messages"), list):
-            kwargs["messages"] = strict_messages(kwargs["messages"])
+            kwargs["messages"] = flatten_past_tool_turns(strict_messages(kwargs["messages"]))
         return completion(*args, **kwargs)
     return call
 
