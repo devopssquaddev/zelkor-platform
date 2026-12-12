@@ -263,3 +263,64 @@ def test_idle_timeout_is_per_api(tmp_path):
 def test_invalid_idle_timeout_fails(tmp_path, value):
     r = _render(tmp_path, [dict(GITHUB, idleTimeout=value)])
     assert r.returncode != 0 and "idleTimeout" in r.stderr, r.stderr
+
+
+# --- R2: per-relay consumers -------------------------------------------------------------------
+
+MODELS = ("--set-json", 'workspace.models.appConsumers=["holmesgpt","other"]',
+          "--set-json", 'workspace.models.developerConsumers=["alice","bob"]')
+
+
+def _secret_data(docs: list[dict], name: str) -> dict:
+    hits = [d for d in docs if d["kind"] == "Secret" and d["metadata"]["name"] == name]
+    assert len(hits) == 1, name
+    return hits[0]["data"]
+
+
+def test_relay_consumers_get_their_own_key_secret(tmp_path):
+    r = _render(tmp_path, [dict(GITHUB, consumers=["app-holmesgpt", "dev-alice"])], *MODELS)
+    assert r.returncode == 0, r.stderr
+    docs = [d for d in _docs(r.stdout) if d]
+    relay = _secret_data(docs, "zelkor-platform-api-github-consumers")
+    assert sorted(relay) == ["app-holmesgpt", "dev-alice"]
+    # same keys as the AI gateway's: one key per caller, accepted where it is listed
+    assert relay["app-holmesgpt"] == _secret_data(docs, "zelkor-platform-ai-gateway-consumer")["app-holmesgpt"]
+    assert relay["dev-alice"] == _secret_data(docs, "zelkor-platform-ai-gateway-developers")["dev-alice"]
+    sp = _one(docs, "SecurityPolicy", "zelkor-platform-api-github")
+    assert sp["spec"]["apiKeyAuth"]["credentialRefs"] == [{"name": "zelkor-platform-api-github-consumers"}]
+    assert "forwardClientIDHeader" not in sp["spec"]["apiKeyAuth"]
+
+
+def test_relay_without_consumers_accepts_every_platform_key(tmp_path):
+    docs = _api_docs(tmp_path, [GITHUB], *MODELS)
+    assert not [d for d in docs if d["kind"] == "Secret"]
+    sp = _one(docs, "SecurityPolicy", "zelkor-platform-api-github")
+    assert sp["spec"]["apiKeyAuth"]["credentialRefs"] == [{"name": "zelkor-platform-ai-gateway-consumer"}]
+
+
+def test_relay_consumers_may_name_the_shared_agents_key(tmp_path):
+    r = _render(tmp_path, [dict(GITHUB, consumers=["agents"])], *MODELS)
+    assert r.returncode == 0, r.stderr
+    docs = [d for d in _docs(r.stdout) if d]
+    relay = _secret_data(docs, "zelkor-platform-api-github-consumers")
+    assert relay["agents"] == _secret_data(docs, "zelkor-platform-ai-gateway-consumer")["agents"]
+
+
+@pytest.mark.parametrize("consumers,needle", [
+    (["app-nope"], 'consumers: "app-nope" is not a configured caller'),
+    (["dev-carol"], 'consumers: "dev-carol" is not a configured caller'),
+    (["holmesgpt"], 'consumers: "holmesgpt" is not a configured caller'),
+    (["nemo"], 'consumers: "nemo" is not a configured caller'),
+    (["app-holmesgpt", "app-holmesgpt"], 'consumers: duplicate "app-holmesgpt"'),
+])
+def test_invalid_relay_consumers_fail(tmp_path, consumers, needle):
+    r = _render(tmp_path, [dict(GITHUB, consumers=consumers)], *MODELS)
+    assert r.returncode != 0
+    assert needle in r.stderr, r.stderr
+
+
+def test_relay_consumers_must_be_a_list(tmp_path):
+    r = _render(tmp_path, [dict(GITHUB, consumers="app-holmesgpt")], *MODELS)
+    assert r.returncode != 0
+    # the schema rejects it; Helm 3 and 4 word the error differently
+    assert "consumers" in r.stderr and "array" in r.stderr.lower(), r.stderr

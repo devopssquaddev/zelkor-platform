@@ -25,7 +25,7 @@ data:
   {{- end }}
 {{- if $keys.developers }}
 ---
-{{- /* Developer keys: one client id dev-<name> per person; only the AI gateway route accepts them. */}}
+{{- /* Developer keys: one client id dev-<name> per person; the AI gateway route and relays that list them accept them. */}}
 apiVersion: v1
 kind: Secret
 metadata:

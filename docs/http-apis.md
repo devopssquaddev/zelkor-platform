@@ -87,6 +87,7 @@ helm upgrade zelkor-platform charts/zelkor-platform -n zelkor --reuse-values -f 
 | `tls.caConfigMap` | ConfigMap in the platform namespace whose key `ca.crt` is the CA that signed the server certificate. Replaces the system CA bundle. HTTPS only. |
 | `tls.serverName` | DNS name the server certificate is checked against. Default: the URL host. Required when the URL host is an IP. |
 | `idleTimeout` | A relayed stream (`kubectl logs -f`, `watch`, SSE) is cut only after this long without data. Default `1h`. There is no limit on total response time. |
+| `consumers` | Who may call this API: `agents` (the shared key of sidecar-wrapped agents), `app-<name>` (an app's own key, `workspace.models.appConsumers`), `dev-<name>` (a developer key, `zelkor key create <name>`). Any other key gets `401`. Empty or unset: every platform key. |
 | `rules` | Checked top to bottom; the first match decides. No match means `403`. At least one `Allow` is required. |
 | `rules[].methods` | Upper-case HTTP methods. Empty means any method. |
 | `rules[].path` | A string is a path prefix. Or `{type: Exact \| PathPrefix \| RegularExpression, value}`. Matched on the path the agent sent, without the query string. |
@@ -152,4 +153,5 @@ There is no switch to skip certificate checks: a wrong CA or name fails the call
 ## Limits
 
 - Rules see the method and path, not the request body.
-- Every API is available to every sidecar-wrapped agent in the workspace. Per-team scoping and human approval of risky calls are not part of Community Edition.
+- Without `consumers`, every API is available to every agent in the workspace. List the callers that need it. Per-team scoping and human approval of risky calls are not part of Community Edition.
+- Rules on what a call sends (amounts, target accounts) belong to an MCP server for that system, not to the relay.

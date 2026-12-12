@@ -1,7 +1,7 @@
 {{- /*
 CE-15a-4: secretless HTTP APIs. Validates workspace.tools.httpApis and stores the normalized list
 as JSON in .Values.__httpApis: [{name, host, port, ip, tls, caConfigMap, serverName, idleTimeout,
-prefix, credential:{secretRef, header}, rules:[{name, action, cel}]}]. Rules become first-match SecurityPolicy authorization CEL on the
+prefix, credential:{secretRef, header}, consumers, rules:[{name, action, cel}]}]. Rules become first-match SecurityPolicy authorization CEL on the
 agent-visible path; no match = Deny.
 */}}
 {{- define "zelkor-platform.compile.httpApis" -}}
@@ -17,8 +17,8 @@ agent-visible path; no match = Deny.
 {{- $at := printf "workspace.tools.httpApis[%d]" $idx -}}
 {{- if not (kindIs "map" $item) -}}{{- fail (printf "%s must be an object" $at) -}}{{- end -}}
 {{- range $k, $_ := $item -}}
-{{- if not (has $k (list "name" "url" "credential" "rules" "tls" "idleTimeout")) -}}
-{{- fail (printf "%s: unknown key %q (allowed: name, url, credential, rules, tls, idleTimeout)" $at $k) -}}
+{{- if not (has $k (list "name" "url" "credential" "rules" "tls" "idleTimeout" "consumers")) -}}
+{{- fail (printf "%s: unknown key %q (allowed: name, url, credential, rules, tls, idleTimeout, consumers)" $at $k) -}}
 {{- end -}}
 {{- end -}}
 {{- $name := $item.name | default "" | toString | trim -}}
@@ -68,6 +68,24 @@ agent-visible path; no match = Deny.
 {{- if not $ref -}}{{- fail (printf "%s.credential.secretRef is required" $at) -}}{{- end -}}
 {{- $cred = dict "secretRef" $ref "header" ($c.header | default "Authorization" | toString | trim) -}}
 {{- end -}}
+{{- /* R2: callers allowed on this relay (gateway client ids); empty = every platform consumer key. */ -}}
+{{- $callers := list "agents" -}}
+{{- range ($root.Values.aiGateway.appConsumers | default list) -}}{{- $callers = append $callers (printf "app-%s" .) -}}{{- end -}}
+{{- range ($root.Values.aiGateway.developerConsumers | default list) -}}{{- $callers = append $callers (printf "dev-%s" .) -}}{{- end -}}
+{{- $consumers := list -}}
+{{- if hasKey $item "consumers" -}}
+{{- if not (kindIs "slice" $item.consumers) -}}
+{{- fail (printf "%s.consumers must be a list of caller ids (agents, app-<name>, dev-<name>)" $at) -}}
+{{- end -}}
+{{- range $item.consumers -}}
+{{- $cid := toString . | trim -}}
+{{- if not (has $cid $callers) -}}
+{{- fail (printf "%s.consumers: %q is not a configured caller (have: %s)" $at $cid (join ", " $callers)) -}}
+{{- end -}}
+{{- if has $cid $consumers -}}{{- fail (printf "%s.consumers: duplicate %q" $at $cid) -}}{{- end -}}
+{{- $consumers = append $consumers $cid -}}
+{{- end -}}
+{{- end -}}
 {{- $rules := list -}}
 {{- $allows := 0 -}}
 {{- range $ri, $r := ($item.rules | default list) -}}
@@ -113,7 +131,7 @@ agent-visible path; no match = Deny.
 {{- end -}}
 {{- $out = append $out (dict "name" $name "host" $u.hostname "port" $port "ip" $isIP "tls" $tls
       "caConfigMap" $caCm "serverName" ($serverName | default $u.hostname) "idleTimeout" $idle
-      "prefix" ($u.path | default "" | trimSuffix "/") "credential" $cred "rules" $rules) -}}
+      "prefix" ($u.path | default "" | trimSuffix "/") "credential" $cred "consumers" $consumers "rules" $rules) -}}
 {{- end -}}
 {{- $_ := set $root.Values "__httpApis" ($out | toJson) -}}
 {{- end -}}
