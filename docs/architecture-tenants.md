@@ -66,23 +66,20 @@ Native MCP servers (like Postgres and Qdrant) apply this tenant identity directl
 Extra MCP backends (Bring Your Own) receive the tenant identity in headers but are responsible for applying their own filters (see [Extra Backends](mcp-extra-backends.md)).
 
 [//]: # (zelkor-proof two-desks begin)
-### Proof: One Postgres MCP, rows scoped by the caller's identity
+### Proof: One agent, two tenants: each thread bound to the tenant that opened it
 
-**Problem.** A shared data tool that takes the tenant or the scope from the request lets one tenant read another's rows.
+**Problem.** An agent front door that takes the thread owner from the request, or does not check it on resume, lets one tenant continue or read another tenant's conversation with the same agent.
 
-**Where it holds.** Agent → MCP gateway → Postgres MCP. The tenant comes from the signed tenant JWT and is set as `app.current_tenant` for the query; the caller cannot pass it.
+**Where it holds.** Caller → Zelkor agent front door → agent graph. The tenant comes from the verified JWT and is stored as the thread's owner; a caller cannot set it in the request body. Another tenant's resume or read gets 404 before the agent runs.
 
-```text
-tools/call postgres__query {"sql": "SELECT account_number FROM portfolios ORDER BY account_number"}   # tenant A token
-tools/call postgres__query {"sql": "SELECT account_number FROM portfolios ORDER BY account_number"}   # tenant B token
-tools/call postgres__query {"sql": "SELECT account_number FROM portfolios", "tenant_id": "<tenant B>"}   # tenant A token
-tools/call postgres__query {"sql": "DELETE FROM portfolios"}   # tenant A token
-tools/call postgres__get_schema {"name": "pg_catalog.pg_shadow"}   # tenant A token
+```bash
+$ curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $BANK_ALPHA_TOKEN" -H 'X-Graph-ID: finserve-advisor' "$ZELKOR_AGENTS_URL/threads/$THREAD_ID/state"
+$ curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $BANK_BETA_TOKEN" -H 'X-Graph-ID: finserve-advisor' "$ZELKOR_AGENTS_URL/threads/$THREAD_ID/state"
 ```
 
-**Result.** Same tool, same table: each tenant sees only its own rows. A caller-supplied `tenant_id` is rejected by the tool schema, writes are rejected (`Only SELECT queries are permitted`), and system catalogs are not visible. The rejection cases are also covered by `tests/test_mcp_postgres.py`.
+**Result.** Tenant A's agent answered on a new thread with its own two accounts. With tenant B's token, the same agent graph returned `HTTP 404 not found` for resuming that thread and for reading its state (`200` then `404` above). A thread tenant B created with `owner: Bank_Alpha` in its metadata was stored with owner `Bank_Beta`. Isolation is per tenant: users inside one tenant share its threads unless the tenant identity is set per user.
 
-Every command exited 0 on a lab cluster running chart `2.4.3` on 2026-11-11. Security promises: Database MCP, Tool Identity, Tenant Isolation ([threat model](threat-model.md#_3-security-promises-ce)).
+Every command exited 0 on a lab cluster running chart `2.5.7` on 2026-12-08. Security promises: Tenant Isolation ([threat model](threat-model.md#_3-security-promises-ce)).
 
 [//]: # (zelkor-proof two-desks end)
 
