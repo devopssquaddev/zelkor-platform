@@ -42,7 +42,7 @@ sequenceDiagram
 ## Before you start
 
 - The platform is installed with its AI gateway on (the default). The API routes use the same agent key as `/v1`.
-- Your agent runs behind the Zelkor sidecar: deploy it with `zelkor deploy` on a perimeter platform, or with `zelkor deploy --egress-only` on a full one. Agents that run inside the platform's own Aegra host do not get the API route URLs.
+- Your agent is deployed with `zelkor deploy` (its own Deployment: behind the sidecar, an Aegra runtime, or `runtime: app`). Graphs registered on the platform's own Aegra host do not get the API route URLs.
 
 ## 1. Store the credential
 
@@ -107,7 +107,7 @@ base = os.environ["ZELKOR_API_GITHUB_URL"]
 issues = httpx.get(f"{base}/repos/acme/app/issues").json()
 ```
 
-Send no key. The sidecar adds the agent's gateway key. The gateway checks the rules, swaps in the GitHub token, and forwards the call. A name such as `gh-enterprise` becomes `ZELKOR_API_GH_ENTERPRISE_URL`.
+Behind the sidecar, send no key: the sidecar adds the agent's gateway key. Without a sidecar (Aegra runtime, `runtime: app`), send the gateway key you already have as `Authorization: Bearer $OPENAI_API_KEY`. The gateway checks the rules, swaps in the GitHub token, and forwards the call. A name such as `gh-enterprise` becomes `ZELKOR_API_GH_ENTERPRISE_URL`.
 
 ## Check it
 

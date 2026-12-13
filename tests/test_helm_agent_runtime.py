@@ -205,6 +205,17 @@ def test_http_apis_are_loopback_urls_for_the_agent_and_relays_for_the_sidecar():
     assert a_env["ZELKOR_API_GH_ENT_URL"] == "http://127.0.0.1:8001/run/active/api/gh-ent"
 
 
+def test_aegra_runtime_calls_the_relays_with_its_consumer_key():
+    # A8/F3: no sidecar; the agent sends OPENAI_API_KEY as a Bearer token to {release}-api-{name}.
+    env = _env(_c(_deploy("--set", "platform.httpApis[0]=kube-local"), "agent"))
+    assert env["ZELKOR_API_KUBE_LOCAL_URL"] == "http://zelkor-platform-api-kube-local"
+    assert "ZELKOR_API_UPSTREAMS" not in env
+
+
+def test_aegra_runtime_without_http_apis_has_no_relay_env():
+    assert not any(k.startswith("ZELKOR_API_") for k in _env(_c(_deploy(), "agent")))
+
+
 def test_http_apis_cross_namespace_use_fqdn():
     spec = _deploy(*PERIMETER, "--set", "platform.httpApis[0]=github", "--set", "platform.namespace=zelkor-sys")
     assert _env(_c(spec, "sidecar"))["ZELKOR_API_UPSTREAMS"] == \

@@ -100,7 +100,7 @@ def graph() -> Any:
     names = kube_apis()
     kubeconfig = "/dev/null"
     if names:
-        kubeconfig = kube_relay.start(names, os.environ["AI_GATEWAY_URL"], os.environ.get("OPENAI_API_KEY", ""))
+        kubeconfig = kube_relay.start(names, os.environ.get("OPENAI_API_KEY", ""))
 
     class State(TypedDict, total=False):
         messages: Annotated[list, add_messages]

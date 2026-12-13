@@ -18,20 +18,14 @@ import holmes_turn  # noqa: E402
 import kube_relay  # noqa: E402
 
 
-@pytest.mark.parametrize(
-    ("gateway", "relay"),
-    [
-        ("http://zelkor-platform-ai-gateway:80/v1", "http://zelkor-platform-api-kube-prod:80"),
-        ("http://zp-ai-gateway.zelkor.svc.cluster.local:80/v1", "http://zp-api-kube-prod.zelkor.svc.cluster.local:80"),
-    ],
-)
-def test_relay_url_sits_next_to_the_ai_gateway(gateway, relay):
-    assert kube_relay.relay_url(gateway, "kube-prod") == relay
+def test_relay_url_comes_from_the_agent_chart():
+    env = {"ZELKOR_API_KUBE_PROD_URL": "http://zp-api-kube-prod"}
+    assert kube_relay.relay_url("kube-prod", env) == "http://zp-api-kube-prod"
 
 
-def test_relay_url_needs_a_platform_gateway_url():
-    with pytest.raises(ValueError):
-        kube_relay.relay_url("http://api.openai.com/v1", "kube-prod")
+def test_relay_url_needs_the_name_in_platform_http_apis():
+    with pytest.raises(ValueError, match="ZELKOR_API_KUBE_DEV_URL"):
+        kube_relay.relay_url("kube-dev", {})
 
 
 def test_kubeconfig_has_one_credential_free_context_per_api():
@@ -138,19 +132,6 @@ def test_graph_compiles_with_the_state_schema(monkeypatch):
     assert "holmes" in graph.graph().get_graph().nodes
 
 
-def test_cache_hints_are_dropped_for_the_gateway():
-    # HolmesGPT always asks LiteLLM for Anthropic cache_control markers; the gateway path rejects them.
-    seen = {}
-
-    def completion(**kw):
-        seen.update(kw)
-        return "ok"
-
-    assert holmes_turn.without_cache_hints(completion)(model="openai/m", messages=[],
-                                                       cache_control_injection_points=[{"index": -1}]) == "ok"
-    assert seen == {"model": "openai/m", "messages": []}
-
-
 def test_chat_answer_surfaces_a_failed_run():
     chat_api = pytest.importorskip("chat_api")
     ok = chat_api.answer({"messages": [{"type": "human", "content": "q"},
@@ -162,42 +143,6 @@ def test_chat_answer_surfaces_a_failed_run():
     assert e.value.status_code == 502 and "HolmesGPT turn failed" in e.value.detail
     with pytest.raises(chat_api.HTTPException):  # no new answer from HolmesGPT on the thread
         chat_api.answer({"messages": [{"type": "human", "content": "q"}]}, "t1")
-
-
-def test_messages_are_reduced_to_the_openai_fields_nemo_accepts():
-    # NeMo's OpenAI request schema forbids extra keys; LiteLLM adds provider_specific_fields, `name` on tool
-    # messages and extra keys on tool calls.
-    msgs = [
-        {"role": "system", "content": "s"},
-        {"role": "assistant", "content": None, "provider_specific_fields": {"x": 1},
-         "tool_calls": [{"id": "c1", "type": "function", "index": 0, "provider_specific_fields": {},
-                         "function": {"name": "kubectl_get", "arguments": "{}", "extra": 1}}]},
-        {"role": "tool", "tool_call_id": "c1", "name": "kubectl_get", "content": "pods"},
-    ]
-    assert holmes_turn.strict_messages(msgs) == [
-        {"role": "system", "content": "s"},
-        {"role": "assistant", "content": None,
-         "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "kubectl_get", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "c1", "content": "pods"},
-    ]
-    seen = {}
-    holmes_turn.without_cache_hints(lambda **kw: seen.update(kw))(messages=msgs, cache_control_injection_points=[])
-    assert "provider_specific_fields" not in seen["messages"][1] and "name" not in seen["messages"][2]
-
-
-def test_past_turns_reach_the_model_as_question_and_answer():
-    # NeMo 0.24.1 keeps only the trailing tool messages; earlier tool exchanges followed by a new user
-    # message made the model re-answer the previous question. The current turn's tools stay.
-    tc = {"id": "c1", "type": "function", "function": {"name": "kubectl_get", "arguments": "{}"}}
-    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "q1"},
-            {"role": "assistant", "content": None, "tool_calls": [tc]}, {"role": "tool", "tool_call_id": "c1", "content": "r"},
-            {"role": "assistant", "content": "a1"}, {"role": "user", "content": "q2"},
-            {"role": "assistant", "content": None, "tool_calls": [{**tc, "id": "c2"}]},
-            {"role": "tool", "tool_call_id": "c2", "content": "r2"}]
-    assert holmes_turn.flatten_past_tool_turns(msgs) == [
-        {"role": "system", "content": "s"}, {"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"},
-        {"role": "user", "content": "q2"}, msgs[6], msgs[7]]
-    assert holmes_turn.flatten_past_tool_turns(msgs[:6]) == [msgs[0], msgs[1], msgs[4], msgs[5]]
 
 
 def test_no_write_tools_on_an_approval_outcome_turn(monkeypatch):

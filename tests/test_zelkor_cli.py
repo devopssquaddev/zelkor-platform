@@ -2181,13 +2181,13 @@ HTTP_APIS = ("workspace:\n  tools:\n    httpApis:\n"
 
 
 def test_deploy_agent_gets_the_platform_http_apis(tmp_path, monkeypatch):
-    # CE-15a-4: every sidecar-wrapped agent can call the platform's API relays by name
-    # (--egress-only on full; plain deploy on perimeter). Aegra-hosted agents have no sidecar.
+    # CE-15a-4: every agent can call the platform's API relays by name: sidecar-wrapped agents
+    # (--egress-only on full; plain deploy on perimeter) and, since A8/F3, Aegra-runtime agents.
     for egress_only, top in ((True, HTTP_APIS), (False, PERIMETER + HTTP_APIS)):
         ov = _deploy_overlay(tmp_path, monkeypatch, egress_only=egress_only, top_extra=top)
         assert ov["platform"]["httpApis"] == ["github", "billing"]
     ov = _deploy_overlay(tmp_path, monkeypatch, egress_only=False, top_extra=HTTP_APIS)
-    assert ov["runtime"] == "aegra" and "httpApis" not in ov["platform"]
+    assert ov["runtime"] == "aegra" and ov["platform"]["httpApis"] == ["github", "billing"]
 
 
 def test_deploy_agent_without_http_apis_sets_none(tmp_path, monkeypatch):
