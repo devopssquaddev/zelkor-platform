@@ -491,3 +491,22 @@ def test_pregel_root_stamps_user_and_tenant(monkeypatch):
     assert root.attrs["langfuse.observation.metadata.user_id"] == "user-1"
     assert root.attrs["langfuse.observation.metadata.tenant_id"] == "tenant-a"
     assert json.loads(root.attrs["langfuse.observation.metadata.tool_names"]) == []
+
+
+def test_child_env_carries_the_run_trace_for_a_subprocess(monkeypatch):
+    # An agent that runs another process (CLI agent, other runtime) hands it the run's W3C context
+    # under the OpenTelemetry environment-carrier names; no Zelkor header names reach the child env.
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from trace_wrap import child_env
+
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-x")
+    assert child_env() == {}  # no span: nothing to continue
+    with TracerProvider().get_tracer("t").start_as_current_span("run") as span:
+        env = child_env()
+        ctx = span.get_span_context()
+    assert set(env) <= {"TRACEPARENT", "TRACESTATE", "BAGGAGE"}
+    assert env["TRACEPARENT"].startswith(f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-")
+    assert "zelkor.langfuse.pk=pk-x" in env["BAGGAGE"]
+    assert trace.get_current_span() is not span
