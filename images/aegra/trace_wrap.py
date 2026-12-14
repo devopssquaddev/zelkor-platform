@@ -488,6 +488,18 @@ def inject_traceparent(headers: Any) -> None:
         headers[key] = value
 
 
+CHILD_ENV_KEYS = ("traceparent", "tracestate", "baggage")
+
+
+def child_env() -> dict[str, str]:
+    """The run's W3C context for a child process, under the OpenTelemetry environment-carrier names
+    (TRACEPARENT, TRACESTATE, BAGGAGE; baggage carries the Langfuse identity). A child that extracts
+    them continues the run's trace; one that ignores them is unaffected. Empty without a valid span."""
+    carrier: dict[str, str] = {}
+    inject_traceparent(carrier)
+    return {k.upper(): v for k, v in carrier.items() if k.lower() in CHILD_ENV_KEYS}
+
+
 def patch_http_clients() -> None:
     def _patch_client_send(mod: Any) -> None:
         if not getattr(mod.Client.send, "_zelkor_traceparent", False):
