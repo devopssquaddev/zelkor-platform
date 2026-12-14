@@ -2,10 +2,10 @@ apiVersion: v2
 name: legal-redline
 description: Standalone Helm chart for the legal-redline clause review example
 type: application
-version: 2.5.10
-appVersion: "2.5.10"
+version: 2.5.11
+appVersion: "2.5.11"
 dependencies:
   - name: zelkor-agent
-    version: "2.5.10"
+    version: "2.5.11"
     repository: "file://../../../charts/zelkor-agent"
     alias: legalRedline

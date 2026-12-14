@@ -71,7 +71,7 @@ sharedRoute:
 
 image:
   repository: my-registry/my-agent
-  tag: "2.5.10"
+  tag: "2.5.11"
 
 platform:
   # The name of the platform Helm release (e.g., zelkor-platform).

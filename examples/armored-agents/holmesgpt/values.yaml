@@ -5,7 +5,7 @@ aegraConfig: ""
 
 image:
   repository: ghcr.io/devopssquaddev/zelkor-armored-holmesgpt
-  tag: "2.5.10"
+  tag: "2.5.11"
   digest: ""
 
 platform:
