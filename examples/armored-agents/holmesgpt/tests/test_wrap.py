@@ -160,3 +160,27 @@ def test_no_write_tools_on_an_approval_outcome_turn(monkeypatch):
                 f"{head} was approved by static:x and executed once; the call succeeded. Do not call it again."):
         assert graph.turn_request(ask, [], headers)["write"] is None
     assert graph.turn_request("Restart checkout", [], headers)["write"]["backend"] == "k8s"
+
+
+def test_holmes_model_and_mcp_calls_carry_the_run_trace(monkeypatch):
+    # Live: HolmesGPT's /v1 calls were separate root traces. The subprocess has no OTel, so the run's
+    # traceparent rides HolmesGPT's own EXTRA_HEADERS (every LiteLLM call) and the MCP write headers.
+    import types
+
+    import graph
+
+    fake = types.SimpleNamespace(inject_traceparent=lambda h: h.update(
+        {"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "x-zelkor-langfuse-trace-name": "holmesgpt"}))
+    monkeypatch.setitem(sys.modules, "trace_wrap", fake)
+    trace = graph.trace_headers()
+    assert trace["traceparent"].startswith("00-0af7")
+    env = graph.turn_env("/tmp/kc", trace)
+    assert json.loads(env["EXTRA_HEADERS"]) == trace
+    assert "EXTRA_HEADERS" not in graph.turn_env("/tmp/kc", {})
+
+
+def test_no_trace_headers_outside_the_aegra_image(monkeypatch):
+    import graph
+
+    monkeypatch.setitem(sys.modules, "trace_wrap", None)  # import fails
+    assert graph.trace_headers() == {}
