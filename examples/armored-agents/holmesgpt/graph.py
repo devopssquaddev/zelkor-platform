@@ -64,18 +64,33 @@ def turn_request(ask: str, history: list[dict], write_headers: dict[str, str]) -
     }
 
 
-def turn_env(kubeconfig: str) -> dict[str, str]:
-    """Only what HolmesGPT needs: no database, Valkey or Langfuse credentials reach the subprocess."""
+def trace_headers() -> dict[str, str]:
+    """W3C traceparent and Langfuse identity of the current run, from the Aegra image's trace wrap."""
+    try:
+        import trace_wrap
+    except ImportError:
+        return {}
+    headers: dict[str, str] = {}
+    trace_wrap.inject_traceparent(headers)
+    return headers
+
+
+def turn_env(kubeconfig: str, trace: dict[str, str]) -> dict[str, str]:
+    """Only what HolmesGPT needs: no database, Valkey or Langfuse credentials reach the subprocess.
+
+    The subprocess has no OTel: HolmesGPT's EXTRA_HEADERS puts the run's trace on every model call."""
     env = {k: os.environ[k] for k in ("PATH", "OPENAI_API_KEY", "ZELKOR_LOG_LEVEL") if k in os.environ}
     env.update({"HOME": "/tmp", "KUBECONFIG": kubeconfig, "ENABLE_TELEMETRY": "false"})
+    if trace:
+        env["EXTRA_HEADERS"] = json.dumps(trace)
     return env
 
 
-async def run_turn(request: dict[str, Any], kubeconfig: str) -> dict[str, Any]:
+async def run_turn(request: dict[str, Any], kubeconfig: str, trace: dict[str, str]) -> dict[str, Any]:
     proc = await asyncio.create_subprocess_exec(
         os.getenv("HOLMES_PYTHON", "/opt/holmes/bin/python"), os.getenv("HOLMES_TURN", "/opt/holmes/holmes_turn.py"),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env=turn_env(kubeconfig))
+        env=turn_env(kubeconfig, trace))
     timeout = float(os.getenv("HOLMES_TURN_TIMEOUT", "900"))
     try:
         out, err = await asyncio.wait_for(proc.communicate(json.dumps(request).encode()), timeout)
@@ -107,12 +122,13 @@ def graph() -> Any:
         holmes_history: list[dict]
 
     async def holmes(state: State, config: RunnableConfig) -> dict[str, Any]:
-        headers = {**run_headers(config)}
+        trace = trace_headers()
+        headers = {**trace, **run_headers(config)}
         bearer = inbound_authorization(config)
         if bearer:
             headers["Authorization"] = bearer
         request = turn_request(last_ask(state.get("messages") or []), state.get("holmes_history") or [], headers)
-        out = await run_turn(request, kubeconfig)
+        out = await run_turn(request, kubeconfig, trace)
         logger.info("holmes turn", extra={"event": "turn", "tool_calls": len(out["tool_calls"])})
         reply = AIMessage(content=out["analysis"], additional_kwargs={"holmes_tool_calls": out["tool_calls"]})
         return {"messages": [reply], "holmes_history": out["messages"]}
