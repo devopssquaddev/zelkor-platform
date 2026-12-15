@@ -55,15 +55,15 @@ In **Community Edition**, these workers use gVisor to intercept syscalls and iso
 The stock worker image includes pandas and numpy. It has no outbound network, so packages are installed in the image, not by the code that runs. Extra libraries are an image built `FROM` that worker. The warm pool runs that one image. Steps: [Add Python libraries to the sandbox](sandbox-python-libraries.md).
 
 [//]: # (zelkor-proof shell-moved begin)
-### Proof: Generated code runs off the host kernel
+### Proof: Generated code runs off the host kernel, away from the server
 
-**Problem.** If an agent is compromised, or a tool-argument injection bug turns its arguments into shell commands, that code runs wherever `exec()` runs. In most stacks that is the agent pod, on the node's kernel, next to the agent's model keys.
+**Problem.** If an agent is compromised, or an executor or tool-argument bug turns its input into shell commands, that code runs wherever `exec()` runs. In many stacks that is the agent pod or the tool server's own container, on the node's kernel, next to the model keys and the server's settings.
 
-**Where it holds.** Agent → MCP gateway → Sandbox MCP → sandbox worker pod on RuntimeClass `gvisor`. The agent pod cannot connect to a worker directly.
+**Where it holds.** Agent → MCP gateway → Sandbox MCP server → sandbox worker pod on RuntimeClass `gvisor`. The agent pod cannot connect to a worker directly, and the code never runs in the sandbox server's pod.
 
 ```bash
 $ kubectl get runtimeclass gvisor -o jsonpath='{.handler}'
-$ kubectl -n zelkor get pods -l app.kubernetes.io/component=mcp-sandbox-worker -o jsonpath='{range .items[*]}{.metadata.name} {.spec.runtimeClassName}{"\n"}{end}'
+$ kubectl -n zelkor get pods -l 'app.kubernetes.io/component in (mcp-sandbox,mcp-sandbox-worker)' -o custom-columns=POD:.metadata.name,RUNTIME:.spec.runtimeClassName
 $ kubectl -n zelkor get deploy <agent-deployment> -o jsonpath='rc=[{.spec.template.spec.runtimeClassName}]'
 $ kubectl -n zelkor exec deploy/<agent-deployment> -c agent -- uname -r
 $ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- uname -r
@@ -72,11 +72,15 @@ $ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- sh -c 'f
 $ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- sh -c 'mknod /tmp/blk b 8 0 2>&1 || true'
 $ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- sh -c 'env | cut -d= -f1 | grep -ciE "openai|anthropic|gemini|api_key" || true'
 $ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- python3 -c 'import socket; s=socket.socket(); s.settimeout(3); print(s.connect_ex(("1.1.1.1", 443)))'
+$ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox -- sh -c 'env | cut -d= -f1 | grep -vE "_(SERVICE_HOST|SERVICE_PORT|PORT)(_|$)" | grep -ciE "^AUTH_|JWKS|TENANT|DATABASE|PASSWORD|POSTGRES|LANGFUSE|OPENAI|ANTHROPIC|GEMINI|API_KEY" || true'
+$ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox -- python3 -c 'import os,socket; s=socket.socket(); s.settimeout(3); print(s.connect_ex((os.environ["KUBERNETES_SERVICE_HOST"], 443)))'
+$ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- sh -c 'env | cut -d= -f1 | grep -vE "_(SERVICE_HOST|SERVICE_PORT|PORT)(_|$)" | grep -ciE "^AUTH_|JWKS|TENANT|DATABASE|PASSWORD|POSTGRES|LANGFUSE|OPENAI|ANTHROPIC|GEMINI|API_KEY" || true'
+$ kubectl -n zelkor exec deploy/zelkor-platform-mcp-sandbox-worker-0 -- python3 -c 'import os,socket; s=socket.socket(); s.settimeout(3); print(s.connect_ex((os.environ["KUBERNETES_SERVICE_HOST"], 443)))'
 ```
 
-**Result.** RuntimeClass `gvisor` uses handler `runsc`, and every sandbox worker reports it; the agent pod reports none (`rc=[]`). The agent pod sees the host kernel (`6.1.0-44-amd64`); the worker sees `4.19.0-gvisor`. The agent pod's connect to a worker on port 8081 returns `111` (connection refused). In the worker: no `/host`, no Docker or containerd socket, creating a block device fails with `Operation not permitted`, no model API key name is in the environment (`0`), and a connection to `1.1.1.1:443` returns `111` (connection refused).
+**Result.** RuntimeClass `gvisor` uses handler `runsc`; the three sandbox workers report it, the sandbox server pods and the agent pod report none (`rc=[]`). The agent pod sees the host kernel (`6.1.0-44-amd64`); the worker sees `4.19.0-gvisor`. The agent pod's connect to a worker on port 8081 returns `111` (connection refused). In the worker: no `/host`, no Docker or containerd socket, creating a block device fails with `Operation not permitted`, no model API key name is in the environment (`0`), and a connection to `1.1.1.1:443` returns `111` (connection refused). The sandbox server's environment holds 6 server settings (JWT, tenants, database, model keys) and it reaches the Kubernetes API (`0`); the worker holds none of them (`0`) and its connection to the Kubernetes API returns `111` (connection refused).
 
-Every command exited 0 on a lab cluster running chart `2.5.7` on 2026-11-24. Security promises: Code Execution, Network Isolation ([threat model](threat-model.md#_3-security-promises-ce)).
+Every command exited 0 on a lab cluster running chart `2.5.10` on 2026-12-15. Security promises: Code Execution, Network Isolation ([threat model](threat-model.md#_3-security-promises-ce)).
 
 [//]: # (zelkor-proof shell-moved end)
 
