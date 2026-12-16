@@ -44,7 +44,8 @@ spec:
 {{- $tools := $surfaces.tools | default dict -}}
 {{- $evals := $surfaces.evaluators | default dict -}}
 {{- $extraProjects := .Values.langfuse.extraProjects | default list -}}
-{{- $armorOn := and $init.enabled (or $llm.enabled $tools.seedFromMcp $evals.seedCode (gt (len $extraProjects) 0)) -}}
+{{- $modelPrices := $surfaces.modelPrices | default list -}}
+{{- $armorOn := and $init.enabled (or $llm.enabled $tools.seedFromMcp $evals.seedCode (gt (len $extraProjects) 0) (gt (len $modelPrices) 0)) -}}
   template:
     metadata:
       labels:
@@ -144,6 +145,10 @@ spec:
               value: {{ .Values.__mcpExtraBackendSeedJson | default "[]" | quote }}
             - name: LANGFUSE_EXTRA_PROJECTS
               value: {{ $extraProjects | toJson | quote }}
+            - name: LANGFUSE_MODEL_PRICES
+              value: {{ $modelPrices | toJson | quote }}
+            - name: LANGFUSE_VIRTUAL_MODELS
+              value: {{ .Values.aiGateway.virtualModels | default list | toJson | quote }}
             - name: VALKEY_HOST
               value: {{ include "zelkor-platform.valkeyHost" . | quote }}
             - name: VALKEY_PORT

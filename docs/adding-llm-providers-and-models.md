@@ -267,6 +267,26 @@ workspace:
 
 `workspace.models.rateLimit.extraRules` takes Envoy Gateway global rate-limit rules. They are evaluated before the request cap. A rule can charge that cost per caller, for example a daily limit on `x-zelkor-origin-caller`. Over the limit, calls get HTTP 429. Zelkor Pro budgets build on these two hooks.
 
+### Cost in Langfuse traces
+
+Langfuse prices a generation by its model name. It has no price for self-hosted or less common models, such as `gpt-oss:20b`, so their traces show no cost. List those prices, in USD per 1M tokens:
+
+```yaml
+platform:
+  telemetry:
+    langfuse:
+      surfaces:
+        modelPrices:
+          - {model: gpt-oss:120b, input: 0.15, output: 0.60}
+          - {model: gpt-oss:20b, input: 0.10, output: 0.50, cachedInput: 0.05}
+```
+
+The Langfuse bootstrap job writes them as model definitions into every Zelkor-managed project (`init` and `extraProjects`) on each install or upgrade. A model you remove from the list is removed from Langfuse. Definitions made in the Langfuse UI are left alone.
+
+- A virtual model (`workspace.models.virtualModels`) is priced at its most expensive member. The trace shows the virtual name, not the member that served the call.
+- Prices apply to generations ingested after the sync. Langfuse does not reprice older ones.
+- These prices are for display. What the gateway charges is `requestCosts`. Zelkor Pro `price apply` sets both from one price table.
+
 ## Consumer key on agents
 
 Agents use OpenAI-compatible clients pointed at the platform AI Gateway base URL. The gateway **requires** a consumer key as `Authorization: Bearer <key>` and answers 401 without it. Do not mount provider API keys on agent Deployments.

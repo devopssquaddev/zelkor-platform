@@ -113,6 +113,11 @@ platform:
         evaluators:
           seedCode: false
           sampling: 0.1
+        # Langfuse model prices for every managed project, so traces show cost. USD per 1M tokens:
+        # [{model: gpt-4.1, input: 2, output: 8, cachedInput: 0.5}]. Each virtual model
+        # (workspace.models.virtualModels) gets its most expensive member's price. Prices apply to new
+        # generations only. Zelkor Pro `price apply` sets this from the budget price table.
+        modelPrices: []
         image:
           repository: ghcr.io/devopssquaddev/zelkor-langfuse-seed
           tag: 2.5.11
