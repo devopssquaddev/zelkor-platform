@@ -37,7 +37,7 @@ flowchart LR
 
 ## Prerequisites
 
-- Zelkor CE 2.5.10 installed; `zelkor env use` points at it; RuntimeClass `gvisor`
+- Zelkor CE 2.5.11 installed; `zelkor env use` points at it; RuntimeClass `gvisor`
 - Docker on PATH (unless `ZELKOR_SKIP_BUILD=1`)
 - For writes: Zelkor Pro with approvals, and Alertmanager
 
