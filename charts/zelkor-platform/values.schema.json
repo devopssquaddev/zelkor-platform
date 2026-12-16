@@ -501,6 +501,37 @@
                       },
                       "additionalProperties": false
                     },
+                    "modelPrices": {
+                      "type": "array",
+                      "description": "Langfuse model prices (USD per 1M tokens) seeded into every managed project.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "model",
+                          "input",
+                          "output"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "input": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "output": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "cachedInput": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    },
                     "image": {
                       "type": "object",
                       "description": "Values under platform.telemetry.langfuse.surfaces.image.",
