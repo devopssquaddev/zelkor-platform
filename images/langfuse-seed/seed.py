@@ -54,6 +54,9 @@ VALKEY_HOST = os.getenv("VALKEY_HOST", "").strip()
 VALKEY_PORT = int(os.getenv("VALKEY_PORT", "6379") or "6379")
 VALKEY_PASSWORD = os.getenv("VALKEY_PASSWORD", "")
 EXTRA_PROJECTS_RAW = os.getenv("LANGFUSE_EXTRA_PROJECTS", "").strip()
+# surfaces.modelPrices (USD per 1M tokens) and workspace.models.virtualModels, both JSON arrays.
+MODEL_PRICES_RAW = os.getenv("LANGFUSE_MODEL_PRICES", "").strip()
+VIRTUAL_MODELS_RAW = os.getenv("LANGFUSE_VIRTUAL_MODELS", "").strip()
 SEED_ADMIN = os.getenv("SEED_ADMIN", "").lower() in ("1", "true", "yes")
 SEED_INIT = os.getenv("SEED_INIT", "").lower() in ("1", "true", "yes")
 ORG_NAME = os.getenv("LANGFUSE_ORG_NAME", "").strip()
@@ -1237,10 +1240,114 @@ def seed_admin_user(email: str = "", password: str = "", name: str = "") -> str:
     raise RuntimeError(f"signup failed {status}: {detail}")
 
 
+# Model prices are Langfuse model definitions owned by Zelkor: a fixed id per (project, model), so a
+# re-run replaces them (PUT) and a model dropped from surfaces.modelPrices is deleted. Definitions
+# made in the UI or by Langfuse are never touched. Langfuse prices new generations only.
+MODEL_PRICE_ID_PREFIX = "zelkor-price-"
+CACHED_INPUT_KEYS = ("input_cached_tokens", "input_cache_read", "cache_read_input_tokens")
+
+
+def parse_model_prices(raw: str) -> List[Dict[str, Any]]:
+    try:
+        data = json.loads(raw or "[]")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"LANGFUSE_MODEL_PRICES is not valid JSON: {exc}") from exc
+    if not isinstance(data, list):
+        raise ValueError("LANGFUSE_MODEL_PRICES must be a JSON array")
+    out: List[Dict[str, Any]] = []
+    for idx, item in enumerate(data):
+        if not isinstance(item, dict) or not str(item.get("model") or "").strip():
+            raise ValueError(f"LANGFUSE_MODEL_PRICES[{idx}] needs model, input and output")
+        entry: Dict[str, Any] = {"model": str(item["model"]).strip()}
+        for key in ("input", "output", "cachedInput"):
+            if item.get(key) is None:
+                if key == "cachedInput":
+                    continue
+                raise ValueError(f"LANGFUSE_MODEL_PRICES[{idx}] ({entry['model']}) needs {key}")
+            try:
+                value = float(item[key])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"LANGFUSE_MODEL_PRICES[{idx}].{key} must be a number") from exc
+            if value < 0:
+                raise ValueError(f"LANGFUSE_MODEL_PRICES[{idx}].{key} cannot be negative")
+            entry[key] = value
+        out.append(entry)
+    return out
+
+
+def _per_token(entry: Dict[str, Any]) -> Dict[str, float]:
+    """USD per 1M tokens -> Langfuse prices (USD per token) by usage type."""
+    def per_token(usd_per_million: float) -> float:
+        return float(f"{usd_per_million / 1e6:.12g}")  # 0.1 / 1e6 is 1.0000000000000001e-07
+
+    prices = {"input": per_token(entry["input"]), "output": per_token(entry["output"])}
+    if entry.get("cachedInput") is not None:
+        prices.update({key: per_token(entry["cachedInput"]) for key in CACHED_INPUT_KEYS})
+    return prices
+
+
+def model_price_definitions(prices: List[Dict[str, Any]], virtual: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """One definition per priced model, plus each virtual model whose members all have a price.
+
+    A virtual model gets its most expensive member's price per usage type: the trace records the
+    virtual name, not the member that served the call (the gateway charges the served one)."""
+    by_model = {p["model"]: p for p in prices}
+    entries = dict(by_model)
+    for vm in virtual:
+        name = str((vm or {}).get("name") or "").strip()
+        members = [str(m) for m in (vm or {}).get("models") or []]
+        if not name or name in by_model or not members or any(m not in by_model for m in members):
+            continue
+        merged: Dict[str, Any] = {"model": name}
+        for key in ("input", "output", "cachedInput"):
+            values = [by_model[m][key] for m in members if by_model[m].get(key) is not None]
+            if values:
+                merged[key] = max(values)
+        entries[name] = merged
+    return [{"modelName": model, "matchPattern": f"(?i)^{re.escape(model)}$", "prices": _per_token(entry)}
+            for model, entry in sorted(entries.items())]
+
+
+def model_price_id(project_id: str, model: str) -> str:
+    digest = hashlib.sha256(f"{project_id}\0{model}".encode("utf-8")).hexdigest()[:24]
+    return MODEL_PRICE_ID_PREFIX + digest
+
+
+def _project_models(project: Dict[str, str]) -> List[dict]:
+    items: List[dict] = []
+    for page in range(1, 51):
+        body = _request("GET", f"/api/public/models?limit=100&page={page}",
+                        public_key=project["publicKey"], secret_key=project["secretKey"])
+        rows, _ = _page_items(body)
+        items.extend(rows)
+        meta = body.get("meta") if isinstance(body, dict) and isinstance(body.get("meta"), dict) else {}
+        if not rows or page >= int(meta.get("totalPages") or 1):
+            break
+    return items
+
+
+def sync_model_prices(project: Dict[str, str], definitions: List[Dict[str, Any]]) -> None:
+    keys = {"public_key": project["publicKey"], "secret_key": project["secretKey"]}
+    wanted = {model_price_id(project["id"], d["modelName"]): d for d in definitions}
+    for model_id, d in wanted.items():
+        _request("PUT", f"/api/public/models/{model_id}", {
+            "modelName": d["modelName"], "matchPattern": d["matchPattern"], "unit": "TOKENS",
+            "pricingTiers": [{"name": "Standard", "isDefault": True, "priority": 0, "conditions": [],
+                              "prices": d["prices"]}]}, **keys)
+    stale = [m for m in _project_models(project)
+             if not m.get("isLangfuseManaged") and str(m.get("id") or "").startswith(MODEL_PRICE_ID_PREFIX)
+             and m["id"] not in wanted]
+    for m in stale:
+        _request("DELETE", f"/api/public/models/{m['id']}", **keys)
+    logger.info("model prices: %d synced, %d removed (project %s)", len(wanted), len(stale), project["id"])
+
+
 def seed_armor(projects: List[Dict[str, str]]) -> None:
     saved: List[Dict[str, Any]] = []
     if SEED_TOOLS:
         saved = load_mcp_tools()
+    price_defs = model_price_definitions(parse_model_prices(MODEL_PRICES_RAW),
+                                         json.loads(VIRTUAL_MODELS_RAW or "[]"))
     for project in projects:
         wait_project_api(project)
         if SEED_CONNECTION:
@@ -1249,6 +1356,8 @@ def seed_armor(projects: List[Dict[str, str]]) -> None:
             seed_tools_for_project(project, saved)
         if SEED_EVALS:
             seed_evaluators(project)
+        # Always: an emptied list removes the definitions this seed made earlier.
+        sync_model_prices(project, price_defs)
 
 
 def _armor_enabled() -> bool:
@@ -1257,7 +1366,7 @@ def _armor_enabled() -> bool:
         LANGFUSE_HOST
         and PUBLIC_KEY
         and SECRET_KEY
-        and (SEED_CONNECTION or SEED_TOOLS or SEED_EVALS or extra)
+        and (SEED_CONNECTION or SEED_TOOLS or SEED_EVALS or extra or parse_model_prices(MODEL_PRICES_RAW))
     )
 
 

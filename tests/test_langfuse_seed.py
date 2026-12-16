@@ -702,3 +702,122 @@ def test_seed_evaluators_upserts_jobs_once(monkeypatch):
             and "langfuse-code-eval" in (item.get("value") or [])
             for item in filters
         )
+
+
+# --- Model prices (surfaces.modelPrices → Langfuse model definitions in every managed project) ---
+
+PRICES = [
+    {"model": "gpt-oss:120b", "input": 0.15, "output": 0.6},
+    {"model": "gpt-oss:20b", "input": 0.1, "output": 0.5, "cachedInput": 0.05},
+]
+
+
+def test_model_price_definitions_are_per_token_with_exact_match():
+    defs = {d["modelName"]: d for d in seed_mod.model_price_definitions(PRICES, [])}
+    big = defs["gpt-oss:120b"]
+    assert big["matchPattern"] == r"(?i)^gpt\-oss:120b$"
+    assert big["prices"] == pytest.approx({"input": 0.15e-6, "output": 0.6e-6})
+    small = defs["gpt-oss:20b"]["prices"]
+    assert small["input"] == 1e-07  # exact, no float noise in the stored definition
+    for key in ("input_cached_tokens", "input_cache_read", "cache_read_input_tokens"):
+        assert small[key] == pytest.approx(0.05e-6)
+
+
+def test_virtual_model_gets_the_price_of_its_most_expensive_member():
+    virtual = [{"name": "holmes-default", "models": ["gpt-oss:120b", "gpt-oss:20b"]},
+               {"name": "half-priced", "models": ["gpt-oss:20b", "unpriced-model"]}]
+    defs = {d["modelName"]: d for d in seed_mod.model_price_definitions(PRICES, virtual)}
+    assert defs["holmes-default"]["prices"] == pytest.approx(
+        {"input": 0.15e-6, "output": 0.6e-6, "input_cached_tokens": 0.05e-6,
+         "input_cache_read": 0.05e-6, "cache_read_input_tokens": 0.05e-6})
+    assert "half-priced" not in defs  # a member without a price: no guess
+
+
+def test_explicit_price_beats_virtual_expansion():
+    prices = PRICES + [{"model": "holmes-default", "input": 1, "output": 2}]
+    virtual = [{"name": "holmes-default", "models": ["gpt-oss:120b"]}]
+    defs = {d["modelName"]: d for d in seed_mod.model_price_definitions(prices, virtual)}
+    assert defs["holmes-default"]["prices"] == pytest.approx({"input": 1e-6, "output": 2e-6})
+
+
+@pytest.mark.parametrize("raw", ['{"model": "x"}', '[{"model": "x", "input": 1}]',
+                                 '[{"model": "x", "input": -1, "output": 1}]', '[{"input": 1, "output": 1}]'])
+def test_parse_model_prices_rejects_bad_entries(raw):
+    with pytest.raises(ValueError):
+        seed_mod.parse_model_prices(raw)
+
+
+def test_sync_model_prices_upserts_ours_and_deletes_only_our_stale_ones(monkeypatch):
+    project = {"id": "proj-1", "publicKey": "pk", "secretKey": "sk"}
+    stale = seed_mod.model_price_id("proj-1", "retired-model")
+    listing = {"data": [
+        {"id": stale, "modelName": "retired-model", "isLangfuseManaged": False},
+        {"id": "user-made", "modelName": "my-finetune", "isLangfuseManaged": False},
+        {"id": "builtin", "modelName": "gpt-4o", "isLangfuseManaged": True},
+    ], "meta": {"page": 1, "totalPages": 1}}
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_request(method, path, body=None, **kw):
+        assert (kw["public_key"], kw["secret_key"]) == ("pk", "sk")
+        calls.append((method, path, body))
+        return listing if method == "GET" else {}
+
+    monkeypatch.setattr(seed_mod, "_request", fake_request)
+    defs = seed_mod.model_price_definitions(PRICES[:1], [])
+    seed_mod.sync_model_prices(project, defs)
+    puts = [(p, b) for m, p, b in calls if m == "PUT"]
+    assert puts == [(f"/api/public/models/{seed_mod.model_price_id('proj-1', 'gpt-oss:120b')}", {
+        "modelName": "gpt-oss:120b", "matchPattern": r"(?i)^gpt\-oss:120b$", "unit": "TOKENS",
+        "pricingTiers": [{"name": "Standard", "isDefault": True, "priority": 0, "conditions": [],
+                          "prices": defs[0]["prices"]}]})]
+    assert [p for m, p, _ in calls if m == "DELETE"] == [f"/api/public/models/{stale}"]
+
+
+def test_model_price_id_differs_per_project():
+    assert seed_mod.model_price_id("a", "m") != seed_mod.model_price_id("b", "m")
+    assert seed_mod.model_price_id("a", "m").startswith(seed_mod.MODEL_PRICE_ID_PREFIX)
+
+
+def test_seed_armor_syncs_model_prices_per_project(monkeypatch):
+    synced: list[str] = []
+    monkeypatch.setattr(seed_mod, "wait_project_api", lambda p: None)
+    monkeypatch.setattr(seed_mod, "SEED_CONNECTION", False)
+    monkeypatch.setattr(seed_mod, "SEED_TOOLS", False)
+    monkeypatch.setattr(seed_mod, "SEED_EVALS", False)
+    monkeypatch.setattr(seed_mod, "MODEL_PRICES_RAW", json.dumps(PRICES))
+    monkeypatch.setattr(seed_mod, "VIRTUAL_MODELS_RAW", "[]")
+    monkeypatch.setattr(seed_mod, "sync_model_prices", lambda p, defs: synced.append((p["id"], len(defs))))
+    seed_mod.seed_armor([{"id": "init"}, {"id": "extra"}])
+    assert synced == [("init", 2), ("extra", 2)]
+
+
+def _render_bootstrap(*sets):
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    cmd = ["helm", "template", "zelkor", str(root / "charts/zelkor-platform"),
+           "-f", str(root / "profiles/values-local.yaml"),
+           "-s", "templates/langfuse/job-bootstrap.yaml"]
+    for s in sets:
+        cmd += ["--set-json", s]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        pytest.skip("helm not installed")
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    return proc.stdout
+
+
+def test_helm_passes_model_prices_and_virtual_models_to_the_seed():
+    out = _render_bootstrap(
+        'platform.telemetry.langfuse.surfaces.modelPrices=[{"model":"gpt-oss:20b","input":0.1,"output":0.5}]')
+    assert "LANGFUSE_MODEL_PRICES" in out and "gpt-oss:20b" in out
+    assert "LANGFUSE_VIRTUAL_MODELS" in out
+
+
+def test_helm_model_prices_default_empty():
+    import yaml as _yaml
+
+    root = Path(__file__).resolve().parents[1]
+    values = _yaml.safe_load((root / "charts/zelkor-platform/values.yaml").read_text())
+    assert values["platform"]["telemetry"]["langfuse"]["surfaces"]["modelPrices"] == []
